@@ -182,9 +182,9 @@ if [ "$ARCH" = x86 ]; then
 		"$STAGE/.PackageInfo"
 fi
 
-if [ "$ARCH" = riscv64 ]; then
-	# HaikuPorts has no openvpn for riscv64: requiring it would make the
-	# package uninstallable. WireGuard and Tailscale run in-process and don't
+if [ "$ARCH" = riscv64 ] || [ "$ARCH" = arm ]; then
+	# HaikuPorts has no openvpn for riscv64 or arm: requiring it would make
+	# the package uninstallable. WireGuard and Tailscale run in-process and don't
 	# need it; an OpenVPN profile reports "could not start openvpn" until an
 	# openvpn binary is installed.
 	sed -i '/^\s*cmd:openvpn\s*$/d' "$STAGE/.PackageInfo"
