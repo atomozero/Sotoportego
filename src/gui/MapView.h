@@ -62,6 +62,7 @@ struct ServerPin {
 	BString		countryShort;	// ISO-2 code, e.g. "JP"
 	BString		countryLong;	// human name, e.g. "Japan"
 	BString		logPolicy;		// vpngate LogType field
+	BString		protocol;		// "tcp" / "udp", from the server's .ovpn
 	float		latitude;
 	float		longitude;
 	int32		score;			// vpngate score, higher = better

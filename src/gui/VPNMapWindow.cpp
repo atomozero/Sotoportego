@@ -9,19 +9,22 @@
 #include <Alert.h>
 #include <Box.h>
 #include <Button.h>
+#include <ControlLook.h>
 #include <ColumnListView.h>
 #include <ColumnTypes.h>
 #include <Font.h>
 #include <LayoutBuilder.h>
 #include <Menu.h>
 #include <MenuBar.h>
+#include <MenuField.h>
 #include <MenuItem.h>
+#include <PopUpMenu.h>
 #include <Message.h>
 #include <OS.h>
 #include <Roster.h>
 #include <StringView.h>
 
-#include "CredentialsWindow.h"
+#include "KeyringWorker.h"
 #include "MapView.h"
 #include "MetricPill.h"
 #include "VPNProtocol.h"
@@ -32,8 +35,15 @@
 
 static const uint32 kMsgConnectPicked		= 'mwCo';
 static const uint32 kMsgRefresh				= 'mwRf';
-static const uint32 kMsgCredentialsOK		= 'mwCO';
-static const uint32 kMsgCredentialsCancel	= 'mwCC';
+static const uint32 kMsgBestInCountry		= 'mwBe';
+static const uint32 kMsgSaveAsProfile		= 'mwSv';
+// Filter menus; carry "country" (ISO-2, "" = all) / "protocol" ("" = any).
+static const uint32 kMsgCountryFilter		= 'mwFc';
+static const uint32 kMsgProtocolFilter		= 'mwFp';
+
+// vpngate.net's documented public credentials for every server.
+static const char* const kVPNGateUser		= "vpn";
+static const char* const kVPNGatePassword	= "vpn";
 static const uint32 kMsgClusterRowInvoked	= 'mwCR';
 
 
@@ -50,15 +60,29 @@ VPNMapWindow::VPNMapWindow()
 	fClusterList(NULL),
 	fHostValue(NULL),
 	fCountryValue(NULL),
+	fProtocolValue(NULL),
 	fPingValue(NULL),
 	fScoreValue(NULL),
 	fSessionsValue(NULL),
 	fLogPolicyValue(NULL),
 	fStatusBar(NULL),
 	fConnectButton(NULL),
+	fBestButton(NULL),
+	fSaveButton(NULL),
+	fCountryMenu(NULL),
+	fProtocolMenu(NULL),
+	fCountryFilter(),
+	fProtocolFilter(),
+	fConnectStarted(false),
 	fServer(),
+	fKeyring(),
+	fCatalogue(),
 	fOvpnByHost()
 {
+	KeyringWorker* keyring = new KeyringWorker();
+	keyring->Run();
+	fKeyring = BMessenger(keyring);
+
 	_BuildLayout();
 	_RefreshSidePanel();
 	_EnsureDaemon();
@@ -75,6 +99,14 @@ VPNMapWindow::VPNMapWindow()
 		status.AddMessenger(kFieldClient, BMessenger(this));
 		fServer.SendMessage(&status);
 	}
+}
+
+
+VPNMapWindow::~VPNMapWindow()
+{
+	// Don't wait for the worker: a pending keyring prompt would hold the
+	// window open. It quits once the prompt is answered.
+	fKeyring.SendMessage(B_QUIT_REQUESTED);
 }
 
 
@@ -112,6 +144,8 @@ VPNMapWindow::_BuildLayout()
 	fHostValue->SetFont(be_bold_font);
 	fCountryValue = new BStringView("countryValue", "\xe2\x80\x94");
 	fCountryValue->SetFont(be_bold_font);
+	fProtocolValue = new BStringView("protocolValue", "\xe2\x80\x94");
+	fProtocolValue->SetFont(be_bold_font);
 	// Ping / score / sessions become colored pills so the user can pick a
 	// good server at a glance instead of mentally translating raw numbers.
 	fPingValue = new MetricPill("pingValue");
@@ -132,7 +166,7 @@ VPNMapWindow::_BuildLayout()
 	// panel down to nothing once a cluster is shown. The number is the
 	// natural height of the 6-row grid + insets; bump if a new field
 	// gets added.
-	detailsBox->SetExplicitMinSize(BSize(kPanelWidth, 200));
+	detailsBox->SetExplicitMinSize(BSize(kPanelWidth, 230));
 	detailsBox->SetExplicitMaxSize(BSize(kPanelWidth, B_SIZE_UNLIMITED));
 
 	BLayoutBuilder::Grid<>(detailsBox, B_USE_DEFAULT_SPACING,
@@ -143,19 +177,50 @@ VPNMapWindow::_BuildLayout()
 		.Add(fHostValue, 1, 0)
 		.Add(new BStringView("countryCaption", "Country:"), 0, 1)
 		.Add(fCountryValue, 1, 1)
-		.Add(new BStringView("pingCaption", "Ping:"), 0, 2)
-		.Add(fPingValue, 1, 2)
-		.Add(new BStringView("scoreCaption", "Score:"), 0, 3)
-		.Add(fScoreValue, 1, 3)
-		.Add(new BStringView("sessionsCaption", "Sessions:"), 0, 4)
-		.Add(fSessionsValue, 1, 4)
-		.Add(new BStringView("logPolicyCaption", "Log policy:"), 0, 5)
-		.Add(fLogPolicyValue, 1, 5);
+		.Add(new BStringView("protocolCaption", "Protocol:"), 0, 2)
+		.Add(fProtocolValue, 1, 2)
+		.Add(new BStringView("pingCaption", "Ping:"), 0, 3)
+		.Add(fPingValue, 1, 3)
+		.Add(new BStringView("scoreCaption", "Score:"), 0, 4)
+		.Add(fScoreValue, 1, 4)
+		.Add(new BStringView("sessionsCaption", "Sessions:"), 0, 5)
+		.Add(fSessionsValue, 1, 5)
+		.Add(new BStringView("logPolicyCaption", "Log policy:"), 0, 6)
+		.Add(fLogPolicyValue, 1, 6);
 
 	fConnectButton = new BButton("connectPicked", "Connect",
 		new BMessage(kMsgConnectPicked));
 	fConnectButton->MakeDefault(true);
 	fConnectButton->SetEnabled(false);
+	fBestButton = new BButton("bestInCountry", "Best in country",
+		new BMessage(kMsgBestInCountry));
+	fBestButton->SetEnabled(false);
+	fSaveButton = new BButton("saveAsProfile", "Save as profile",
+		new BMessage(kMsgSaveAsProfile));
+	fSaveButton->SetEnabled(false);
+
+	// --- filters ---------------------------------------------------------
+	// The country menu is filled from the catalogue (_RebuildCountryMenu).
+	fCountryMenu = new BPopUpMenu("All countries");
+	BMessage* all = new BMessage(kMsgCountryFilter);
+	all->AddString("country", "");
+	fCountryMenu->AddItem(new BMenuItem("All countries", all));
+	fCountryMenu->ItemAt(0)->SetMarked(true);
+	BMenuField* countryField = new BMenuField("countryFilter", "Country:",
+		fCountryMenu);
+
+	fProtocolMenu = new BPopUpMenu("Any");
+	const char* const kProtocols[][2] = {
+		{ "Any", "" }, { "TCP", "tcp" }, { "UDP", "udp" }
+	};
+	for (size_t i = 0; i < sizeof(kProtocols) / sizeof(kProtocols[0]); i++) {
+		BMessage* pick = new BMessage(kMsgProtocolFilter);
+		pick->AddString("protocol", kProtocols[i][1]);
+		fProtocolMenu->AddItem(new BMenuItem(kProtocols[i][0], pick));
+	}
+	fProtocolMenu->ItemAt(0)->SetMarked(true);
+	BMenuField* protocolField = new BMenuField("protocolFilter", "Protocol:",
+		fProtocolMenu);
 
 	// --- cluster drill-down list ---------------------------------------
 	// Hidden until the user clicks a cluster (count > 1). The panel is
@@ -226,6 +291,9 @@ VPNMapWindow::_BuildLayout()
 			.Add(zoomOutButton)
 			.Add(fitButton)
 			.Add(tilesButton)
+			.AddStrut(be_control_look->DefaultItemSpacing() * 2)
+			.Add(countryField)
+			.Add(protocolField)
 			.AddGlue()
 			.Add(refreshButton)
 		.End()
@@ -242,6 +310,10 @@ VPNMapWindow::_BuildLayout()
 				// everything, keeping Connect at the bottom.
 				.Add(fClusterBox, 1.0f)
 				.AddGlue()
+				.AddGroup(B_HORIZONTAL, B_USE_SMALL_SPACING)
+					.Add(fBestButton)
+					.Add(fSaveButton)
+				.End()
 				.Add(fConnectButton)
 			.End()
 		.End()
@@ -325,7 +397,7 @@ VPNMapWindow::_ApplyCatalogue(BMessage* message)
 	// a stale "servers in this area" count after the refresh.
 	_HideCluster();
 
-	fMap->ClearServers();
+	fCatalogue.clear();
 	fOvpnByHost.clear();
 
 	BMessage entry;
@@ -343,8 +415,13 @@ VPNMapWindow::_ApplyCatalogue(BMessage* message)
 		const char* s = NULL;
 		if (entry.FindString(kFieldVPNGateCountryShort, &s) == B_OK)
 			pin.countryShort = s;
-		if (entry.FindString(kFieldVPNGateCountryLong, &s) == B_OK)
+		if (entry.FindString(kFieldVPNGateCountryLong, &s) == B_OK) {
+			// vpngate writes some names as "Croatia (LOCAL Name: Hrvatska)".
 			pin.countryLong = s;
+			int32 local = pin.countryLong.FindFirst(" (LOCAL Name:");
+			if (local > 0)
+				pin.countryLong.Truncate(local);
+		}
 		if (entry.FindString(kFieldVPNGateLogPolicy, &s) == B_OK)
 			pin.logPolicy = s;
 
@@ -354,8 +431,10 @@ VPNMapWindow::_ApplyCatalogue(BMessage* message)
 		entry.FindInt32(kFieldVPNGatePing, &pin.pingMs);
 		entry.FindInt32(kFieldVPNGateSpeedMbps, &pin.speedMbps);
 		entry.FindInt32(kFieldVPNGateSessions, &pin.sessions);
+		if (entry.FindString(kFieldVPNGateProtocol, &s) == B_OK)
+			pin.protocol = s;
 
-		fMap->AddServer(pin);
+		fCatalogue.push_back(pin);
 
 		const char* ovpn = NULL;
 		if (entry.FindString(kFieldVPNGateConfigBase64, &ovpn) == B_OK
@@ -365,13 +444,15 @@ VPNMapWindow::_ApplyCatalogue(BMessage* message)
 		count++;
 	}
 
+	_RebuildCountryMenu();
+	_ApplyFilters();
+
 	// Defer the fit through the looper rather than calling ZoomToFit()
 	// inline: when the daemon answers from cache the catalogue lands
 	// during initial layout, with the map view's Bounds() still at zero,
 	// and the resulting zoom is meaningless. Posting kMsgZoomFit lets the
 	// layout settle first.
 	PostMessage(kMsgZoomFit, fMap);
-	_RefreshSidePanel();
 
 	if (fStatusBar != NULL) {
 		BString status;
@@ -391,11 +472,8 @@ VPNMapWindow::_BeginConnectFlow()
 	if (picked == NULL)
 		return;
 
-	BString prefilled("vpn");	// vpngate's documented anonymous credentials
-	CredentialsWindow* prompt = new CredentialsWindow(this, BMessenger(this),
-		kMsgCredentialsOK, kMsgCredentialsCancel,
-		picked->host.String(), prefilled);
-	prompt->Show();
+	// Every vpngate server takes the same public credentials: no prompt.
+	_SendConnectWith(kVPNGateUser, kVPNGatePassword);
 }
 
 
@@ -430,6 +508,7 @@ VPNMapWindow::_SendConnectWith(const char* user, const char* pass)
 	if (pass != NULL && pass[0] != '\0')
 		connect.AddString(kFieldPassword, pass);
 	fServer.SendMessage(&connect);
+	fConnectStarted = true;
 
 	if (fStatusBar != NULL) {
 		BString status("Connecting to ");
@@ -449,6 +528,7 @@ VPNMapWindow::_RefreshSidePanel()
 		const char* dash = "\xe2\x80\x94";
 		if (fHostValue != NULL)		fHostValue->SetText(dash);
 		if (fCountryValue != NULL)	fCountryValue->SetText(dash);
+		if (fProtocolValue != NULL)	fProtocolValue->SetText(dash);
 		if (fPingValue != NULL)
 			fPingValue->SetMetric("", MetricPill::kTierUnknown);
 		if (fScoreValue != NULL)
@@ -457,6 +537,8 @@ VPNMapWindow::_RefreshSidePanel()
 			fSessionsValue->SetMetric("", MetricPill::kTierUnknown);
 		if (fLogPolicyValue != NULL) fLogPolicyValue->SetText(dash);
 		if (fConnectButton != NULL)	fConnectButton->SetEnabled(false);
+		if (fSaveButton != NULL)	fSaveButton->SetEnabled(false);
+		_UpdateBestButton();
 		return;
 	}
 
@@ -471,6 +553,13 @@ VPNMapWindow::_RefreshSidePanel()
 			country << ")";
 		}
 		fCountryValue->SetText(country.String());
+	}
+
+	if (fProtocolValue != NULL) {
+		BString proto(picked->protocol);
+		proto.ToUpper();
+		fProtocolValue->SetText(proto.Length() > 0
+			? proto.String() : "\xe2\x80\x94");
 	}
 
 	char buf[64];
@@ -494,6 +583,31 @@ VPNMapWindow::_RefreshSidePanel()
 
 	if (fConnectButton != NULL)
 		fConnectButton->SetEnabled(true);
+	if (fSaveButton != NULL)
+		fSaveButton->SetEnabled(true);
+	_UpdateBestButton();
+}
+
+
+void
+VPNMapWindow::_UpdateBestButton()
+{
+	if (fBestButton == NULL)
+		return;
+
+	BString country = _CurrentCountry();
+	const ServerPin* best = country.Length() > 0 ? _BestIn(country) : NULL;
+	BString label("Best in country");
+	if (best != NULL) {
+		label = "Best in ";
+		label << (best->countryLong.Length() > 0
+			? best->countryLong : best->countryShort);
+	}
+	fBestButton->SetLabel(label.String());
+	// Already on the best one: nothing to jump to.
+	const ServerPin* picked = fMap != NULL ? fMap->SelectedServer() : NULL;
+	fBestButton->SetEnabled(best != NULL
+		&& (picked == NULL || picked->host != best->host));
 }
 
 
@@ -575,6 +689,8 @@ VPNMapWindow::MessageReceived(BMessage* message)
 			} else {
 				fMap->SetActiveHost(BString(""));
 			}
+			_ShowConnectionState(state, connectedHost,
+				message->GetString(kFieldDetail, NULL));
 			break;
 		}
 
@@ -582,18 +698,35 @@ VPNMapWindow::MessageReceived(BMessage* message)
 			_BeginConnectFlow();
 			break;
 
-		case kMsgCredentialsOK:
+		case kMsgBestInCountry:
+			_SelectBestInCountry();
+			break;
+
+		case kMsgSaveAsProfile:
+			_SaveAsProfile();
+			break;
+
+		case kMsgCountryFilter:
 		{
-			const char* user = "";
-			const char* pass = "";
-			message->FindString(kFieldUsername, &user);
-			message->FindString(kFieldPassword, &pass);
-			_SendConnectWith(user, pass);
+			const char* country = "";
+			message->FindString("country", &country);
+			fCountryFilter = country;
+			_ApplyFilters();
+			// Picking a country is picking where to go: preselect its best
+			// server so Connect is one click away.
+			if (fCountryFilter.Length() > 0)
+				_SelectBestInCountry();
 			break;
 		}
-		case kMsgCredentialsCancel:
-			// User backed out; leave the side panel alone.
+
+		case kMsgProtocolFilter:
+		{
+			const char* protocol = "";
+			message->FindString("protocol", &protocol);
+			fProtocolFilter = protocol;
+			_ApplyFilters();
 			break;
+		}
 
 		default:
 			BWindow::MessageReceived(message);
@@ -675,4 +808,232 @@ VPNMapWindow::_HideCluster()
 		fClusterList->Clear();
 	if (fClusterBox != NULL && !fClusterBox->IsHidden())
 		fClusterBox->Hide();
+}
+
+
+void
+VPNMapWindow::_RebuildCountryMenu()
+{
+	if (fCountryMenu == NULL)
+		return;
+
+	// ISO-2 code -> (name, count), sorted by name for the menu.
+	std::map<BString, std::pair<BString, int32> > countries;
+	for (size_t i = 0; i < fCatalogue.size(); i++) {
+		const ServerPin& pin = fCatalogue[i];
+		if (pin.countryShort.Length() == 0)
+			continue;
+		std::pair<BString, int32>& entry = countries[pin.countryShort];
+		if (entry.first.Length() == 0)
+			entry.first = pin.countryLong.Length() > 0
+				? pin.countryLong : pin.countryShort;
+		entry.second++;
+	}
+	std::map<BString, BString> byName;	// name -> code
+	for (std::map<BString, std::pair<BString, int32> >::const_iterator it
+			= countries.begin(); it != countries.end(); ++it) {
+		byName[it->second.first] = it->first;
+	}
+
+	// Keep the first item ("All countries"), replace the rest.
+	while (fCountryMenu->CountItems() > 1)
+		delete fCountryMenu->RemoveItem(1);
+	fCountryMenu->AddSeparatorItem();
+
+	bool filterStillThere = false;
+	for (std::map<BString, BString>::const_iterator it = byName.begin();
+			it != byName.end(); ++it) {
+		BString label(it->first);
+		label << " (" << countries[it->second].second << ")";
+		BMessage* pick = new BMessage(kMsgCountryFilter);
+		pick->AddString("country", it->second);
+		BMenuItem* item = new BMenuItem(label.String(), pick);
+		if (it->second == fCountryFilter) {
+			item->SetMarked(true);
+			filterStillThere = true;
+		}
+		fCountryMenu->AddItem(item);
+	}
+
+	// The country left the catalogue on refresh: fall back to all.
+	if (!filterStillThere) {
+		fCountryFilter = "";
+		fCountryMenu->ItemAt(0)->SetMarked(true);
+	}
+}
+
+
+bool
+VPNMapWindow::_PassesFilters(const ServerPin& pin) const
+{
+	if (fCountryFilter.Length() > 0 && pin.countryShort != fCountryFilter)
+		return false;
+	// A server whose protocol we couldn't read only shows under "Any".
+	if (fProtocolFilter.Length() > 0 && pin.protocol != fProtocolFilter)
+		return false;
+	return true;
+}
+
+
+void
+VPNMapWindow::_ApplyFilters()
+{
+	if (fMap == NULL)
+		return;
+
+	const ServerPin* picked = fMap->SelectedServer();
+	BString keep = picked != NULL ? picked->host : BString();
+
+	// The cluster list holds members of the old pin set.
+	_HideCluster();
+	fMap->ClearServers();
+	int32 shown = 0;
+	bool keepShown = false;
+	for (size_t i = 0; i < fCatalogue.size(); i++) {
+		if (!_PassesFilters(fCatalogue[i]))
+			continue;
+		fMap->AddServer(fCatalogue[i]);
+		if (fCatalogue[i].host == keep)
+			keepShown = true;
+		shown++;
+	}
+	if (keepShown)
+		fMap->SetSelectedHost(keep);
+	_RefreshSidePanel();
+
+	if (fStatusBar != NULL && !fCatalogue.empty()) {
+		BString status;
+		status << shown << " of " << (int32)fCatalogue.size()
+			<< " servers shown";
+		if (fCountryFilter.Length() == 0 && fProtocolFilter.Length() == 0) {
+			status = "";
+			status << shown << " server" << (shown == 1 ? "" : "s")
+				<< " loaded";
+		}
+		fStatusBar->SetText(status.String());
+	}
+}
+
+
+const ServerPin*
+VPNMapWindow::_BestIn(const BString& countryShort) const
+{
+	const ServerPin* best = NULL;
+	for (size_t i = 0; i < fCatalogue.size(); i++) {
+		const ServerPin& pin = fCatalogue[i];
+		if (pin.countryShort != countryShort || !_PassesFilters(pin))
+			continue;
+		if (fOvpnByHost.find(pin.host) == fOvpnByHost.end())
+			continue;
+		if (best == NULL || pin.score > best->score
+			|| (pin.score == best->score && pin.pingMs < best->pingMs)) {
+			best = &pin;
+		}
+	}
+	return best;
+}
+
+
+BString
+VPNMapWindow::_CurrentCountry() const
+{
+	const ServerPin* picked = fMap != NULL ? fMap->SelectedServer() : NULL;
+	if (picked != NULL && picked->countryShort.Length() > 0)
+		return picked->countryShort;
+	return fCountryFilter;
+}
+
+
+void
+VPNMapWindow::_SelectBestInCountry()
+{
+	BString country = _CurrentCountry();
+	const ServerPin* best = country.Length() > 0 ? _BestIn(country) : NULL;
+	if (best == NULL || fMap == NULL)
+		return;
+
+	_HideCluster();
+	fMap->SetSelectedHost(best->host);
+	_RefreshSidePanel();
+}
+
+
+void
+VPNMapWindow::_SaveAsProfile()
+{
+	const ServerPin* picked = fMap != NULL ? fMap->SelectedServer() : NULL;
+	if (picked == NULL)
+		return;
+	if (!fServer.IsValid()) {
+		_EnsureDaemon();
+		if (!fServer.IsValid())
+			return;
+	}
+
+	std::map<BString, BString>::const_iterator it
+		= fOvpnByHost.find(picked->host);
+	if (it == fOvpnByHost.end())
+		return;
+
+	// "VPN Gate Japan public-vpn-227 (TCP)": readable in the profile list,
+	// and unique per host so saving another server doesn't replace this one.
+	BString name("VPN Gate ");
+	if (picked->countryLong.Length() > 0)
+		name << picked->countryLong << " ";
+	name << picked->host;
+	if (picked->protocol.Length() > 0) {
+		BString proto(picked->protocol);
+		proto.ToUpper();
+		name << " (" << proto << ")";
+	}
+
+	BMessage save(kMsgSaveVPNGate);
+	save.AddString(kFieldProfileName, name);
+	save.AddString(kFieldVPNGateHost, picked->host);
+	save.AddString(kFieldVPNGateCountryLong, picked->countryLong);
+	save.AddString(kFieldVPNGateConfigBase64, it->second.String());
+	fServer.SendMessage(&save);
+
+	// Store the public credentials like any saved password, so connecting
+	// the profile from the main window (or at login) doesn't ask for them.
+	KeyringWorker::Save(fKeyring, name.String(), KeyringWorker::kPassword,
+		kVPNGateUser, kVPNGatePassword);
+
+	if (fStatusBar != NULL) {
+		BString status("Saved profile \"");
+		status << name << "\"";
+		fStatusBar->SetText(status.String());
+	}
+}
+
+
+void
+VPNMapWindow::_ShowConnectionState(VPNState state, const char* host,
+	const char* detail)
+{
+	// Only overwrite the status line once we've started a connection from
+	// here, so filter / catalogue messages aren't replaced by "Disconnected"
+	// on every status broadcast.
+	if (fStatusBar == NULL || !fConnectStarted)
+		return;
+
+	BString status;
+	switch (state) {
+		case VPN_STATE_CONNECTED:
+			status << "Connected to " << (host != NULL ? host : "server");
+			break;
+		case VPN_STATE_ERROR:
+			status << "Connection failed";
+			if (detail != NULL && detail[0] != '\0')
+				status << ": " << detail;
+			fConnectStarted = false;
+			break;
+		case VPN_STATE_DISCONNECTED:
+			status << "Disconnected";
+			fConnectStarted = false;
+			break;
+		default:
+			return;	// keep "Connecting to ..."
+	}
+	fStatusBar->SetText(status.String());
 }
