@@ -85,6 +85,10 @@ VPNMapWindow::VPNMapWindow()
 
 	_BuildLayout();
 	_RefreshSidePanel();
+	// The default frame is sized for a desktop screen; on small ones (the
+	// AC100's 1024x600) shrink it to fit and centre it, so the Connect button
+	// isn't left below the bottom edge.
+	MoveOnScreen();
 	_EnsureDaemon();
 	_RequestCatalogue(false);
 
