@@ -21,6 +21,8 @@
 #include "TSRoutes.h"
 #include "TSSessionState.h"
 
+class BMessageRunner;
+
 namespace ts { class ControlSession; }
 
 
@@ -242,6 +244,12 @@ private:
 			int					fDerpHomeRegion;	// -1 until connected
 			BString				fDerpHost;			// home region host, for reconnect
 			bigtime_t			fLastDerpKeepalive;	// last client keepalive sent
+
+			// Set by the worker once the identity is loaded from the keystore,
+			// which may wait on Haiku's keyring-access prompt; the one-shot
+			// runner tells the user if that takes a while.
+			volatile bool		fIdentityReady;
+			BMessageRunner*		fKeyringSlowRunner;
 };
 
 

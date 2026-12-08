@@ -27,6 +27,8 @@
 #include "TSControlSession.h"
 #include "TSDisco.h"
 #include "TSMap.h"
+#include <MessageRunner.h>
+
 #include "TSRegister.h"
 #include "TunDevice.h"
 #include "TSReject6.h"
@@ -39,6 +41,12 @@ static const uint32 kMsgTsAuthorized	= 'tsOk';
 static const uint32 kMsgTsFailed		= 'tsEr';	// "detail" (empty == stopped)
 static const uint32 kMsgTsNetmap		= 'tsNm';	// "peers" int32, "selfip"
 static const uint32 kMsgTsEndpoint		= 'tsEp';	// "endpoint" (public ip:port)
+static const uint32 kMsgTsIdentity		= 'tsId';	// "created" bool, "node" hex
+static const uint32 kMsgTsKeyringSlow	= 'tsKs';	// identity still loading
+
+// How long the identity may take to load before we tell the user we're
+// waiting on Haiku's keyring-access prompt.
+static const bigtime_t kKeyringSlowDelay = 500000;
 
 // Default coordination server when a profile doesn't name one.
 static const char* const kDefaultControlHost = "controlplane.tailscale.com";
@@ -72,13 +80,16 @@ TailscaleBackend::TailscaleBackend()
 	fDerpUp(false),
 	fDerpHomeRegion(-1),
 	fDerpHost(""),
-	fLastDerpKeepalive(0)
+	fLastDerpKeepalive(0),
+	fIdentityReady(false),
+	fKeyringSlowRunner(NULL)
 {
 }
 
 
 TailscaleBackend::~TailscaleBackend()
 {
+	delete fKeyringSlowRunner;
 	_StopWorker();
 	_StopDataPlane();
 	_TeardownTun();
@@ -97,19 +108,10 @@ TailscaleBackend::Connect(const VPNProfile& profile)
 		return B_NOT_ALLOWED;
 	}
 
-	// Phase 1: establish this node's persistent identity (machine/node/disco
-	// keys), loaded from the keystore or minted and stored on first use.
-	bool createdAny = false;
-	status_t result = fIdentity.LoadOrCreate(profile.fName.String(),
-		&createdAny);
-	if (result != B_OK) {
-		_SetState(VPN_STATE_ERROR, "could not establish node identity");
-		return result;
-	}
-	BString nodePub = ts::TSIdentity::ToHex(fIdentity.NodePublic(), 32);
-	printf("[tailscale] identity ready for '%s' (%s) node:%s\n",
-		profile.fName.String(), createdAny ? "generated" : "reused",
-		nodePub.String());
+	// The node's persistent identity (machine/node/disco keys) lives in the
+	// keystore. Loading it can wait for as long as the user takes to answer
+	// Haiku's keyring-access prompt, so the worker does it, not this looper:
+	// the daemon must keep answering the GUI and the CLI meanwhile.
 
 	// Snapshot what the worker needs so the thread never touches the profile.
 	// fServer carries the control host for a Tailscale profile; default to the
@@ -132,12 +134,17 @@ TailscaleBackend::Connect(const VPNProfile& profile)
 	fSessionLock.Unlock();
 
 	fStopRequested = false;
+	fIdentityReady = false;
 	_SetState(VPN_STATE_CONNECTING);
 	_StartWorker();
 	if (fWorker < 0) {
 		_SetState(VPN_STATE_ERROR, "could not start the Tailscale control worker");
 		return B_ERROR;
 	}
+	delete fKeyringSlowRunner;
+	BMessage slow(kMsgTsKeyringSlow);
+	fKeyringSlowRunner = new BMessageRunner(BMessenger(this), &slow,
+		kKeyringSlowDelay, 1);
 	return B_OK;
 }
 
@@ -321,8 +328,39 @@ TailscaleBackend::MessageReceived(BMessage* message)
 			break;
 		}
 
+		case kMsgTsIdentity:
+		{
+			bool created = false;
+			const char* node = "";
+			message->FindBool("created", &created);
+			message->FindString("node", &node);
+			printf("[tailscale] identity ready for '%s' (%s) node:%s\n",
+				fHostname.String(), created ? "generated" : "reused", node);
+			// The runner is gone if it fired, i.e. if we said we're waiting:
+			// clear that detail then.
+			bool saidWaiting = fKeyringSlowRunner == NULL;
+			delete fKeyringSlowRunner;
+			fKeyringSlowRunner = NULL;
+			if (saidWaiting && fState == VPN_STATE_CONNECTING)
+				_SetState(VPN_STATE_CONNECTING);
+			break;
+		}
+
+		case kMsgTsKeyringSlow:
+			delete fKeyringSlowRunner;
+			fKeyringSlowRunner = NULL;
+			if (!fIdentityReady && fWorker >= 0
+					&& fState == VPN_STATE_CONNECTING) {
+				printf("[tailscale] waiting for keyring access\n");
+				_SetState(VPN_STATE_CONNECTING,
+					"waiting for keyring access");
+			}
+			break;
+
 		case kMsgTsFailed:
 		{
+			delete fKeyringSlowRunner;
+			fKeyringSlowRunner = NULL;
 			fWorker = -1;
 			_StopDataPlane();
 			_TeardownTun();
@@ -1529,6 +1567,30 @@ TailscaleBackend::_RunControlFlow()
 {
 	BMessenger self(this);
 	uint16 version = ts::kControlProtocolVersion;
+
+	// Phase 1: this node's persistent identity, loaded from the keystore or
+	// minted and stored on first use (see Connect for why it's done here).
+	bool createdAny = false;
+	if (fIdentity.LoadOrCreate(fHostname.String(), &createdAny) != B_OK) {
+		BMessage m(kMsgTsFailed);
+		m.AddString("detail", fStopRequested ? ""
+			: "could not establish node identity (keyring access denied?)");
+		self.SendMessage(&m);
+		return 0;
+	}
+	fIdentityReady = true;
+	{
+		BMessage m(kMsgTsIdentity);
+		m.AddBool("created", createdAny);
+		m.AddString("node", ts::TSIdentity::ToHex(fIdentity.NodePublic(), 32));
+		self.SendMessage(&m);
+	}
+	if (fStopRequested) {
+		BMessage m(kMsgTsFailed);
+		m.AddString("detail", "");
+		self.SendMessage(&m);
+		return 0;
+	}
 
 	ts::ControlSession session;
 	ts::RegisterResult res;
