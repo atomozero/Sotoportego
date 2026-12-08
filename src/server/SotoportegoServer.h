@@ -62,6 +62,7 @@ private:
 			void				_RemoveStagedConfig(const BString& configPath);
 			void				_HandleRequestVPNGate(BMessage* message);
 			void				_HandleConnectVPNGate(BMessage* message);
+			void				_HandleSaveVPNGate(BMessage* message);
 
 	// VPNGate catalogue lifecycle: when a client asks for it we either
 	// return the cached copy or queue them up behind one in-flight fetcher

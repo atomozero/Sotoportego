@@ -16,6 +16,7 @@ obj-*/
 # Tailscale backend host-side test runners (rebuild with `make` in that dir)
 /src/backend/tailscale/tests/ts_selftest
 /src/backend/tailscale/tests/ts_rekey_bench
+/src/server/tests/vpngate_config_test
 
 # Compiled resources
 *.rsrc

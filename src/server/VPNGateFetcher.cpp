@@ -22,6 +22,7 @@
 #include <String.h>
 
 #include "CountryCentroids.h"
+#include "VPNGateConfig.h"
 #include "VPNProtocol.h"
 
 
@@ -325,6 +326,12 @@ fetch_thread(void* arg)
 		entry.AddFloat(kFieldVPNGateLatitude, lat);
 		entry.AddFloat(kFieldVPNGateLongitude, lon);
 		entry.AddString(kFieldVPNGateConfigBase64, config);
+		std::string ovpn;
+		if (VPNGateConfig::DecodeBase64(config.String(), ovpn)) {
+			std::string proto = VPNGateConfig::Protocol(ovpn);
+			if (!proto.empty())
+				entry.AddString(kFieldVPNGateProtocol, proto.c_str());
+		}
 
 		result.AddMessage(kFieldVPNGateServer, &entry);
 		servers++;

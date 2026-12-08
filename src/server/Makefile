@@ -23,6 +23,7 @@ SRCS = \
 	ProfileStore.cpp \
 	GeoLookup.cpp \
 	VPNGateFetcher.cpp \
+	VPNGateConfig.cpp \
 	../backend/VPNBackend.cpp \
 	../backend/OpenVPNBackend.cpp \
 	../backend/OpenVPNManagement.cpp \

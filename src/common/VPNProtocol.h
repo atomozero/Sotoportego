@@ -81,6 +81,12 @@ enum {
 	// so the daemon doesn't have to keep the whole catalogue resident.
 	kMsgConnectVPNGate	= 'sCVG',
 
+	// C -> S : save a VPNGate server picked from the map as a regular
+	// profile. Same fields as kMsgConnectVPNGate plus the profile name under
+	// kFieldProfileName; the daemon stages the .ovpn in its own store and
+	// answers with the usual profile-list broadcast.
+	kMsgSaveVPNGate		= 'sSVG',
+
 	// C -> S : route all traffic through a Tailscale exit node, identified by
 	// its node key hex under kFieldExitNodeKey (empty string clears it).
 	kMsgSetExitNode		= 'sExN'
@@ -203,6 +209,8 @@ static const char* const kFieldVPNGateSessions			= "soto:vg:sessions";
 static const char* const kFieldVPNGateLogPolicy			= "soto:vg:logtype";
 static const char* const kFieldVPNGateLatitude			= "soto:vg:lat";
 static const char* const kFieldVPNGateLongitude			= "soto:vg:lon";
+// "tcp" or "udp", read from the server's .ovpn by the daemon.
+static const char* const kFieldVPNGateProtocol			= "soto:vg:proto";
 // Base64-encoded raw OpenVPN config file body for the server. Decoded by
 // the daemon when kMsgConnectVPNGate arrives.
 static const char* const kFieldVPNGateConfigBase64		= "soto:vg:ovpn";

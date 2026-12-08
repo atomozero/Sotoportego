@@ -23,6 +23,8 @@
 
 #include "GeoLookup.h"
 #include "OpenVPNBackend.h"
+#include "OpenVPNConfigParser.h"
+#include "VPNGateConfig.h"
 #include "VPNGateFetcher.h"
 #include "WireGuardBackend.h"
 #include "tailscale/TailscaleBackend.h"
@@ -192,6 +194,10 @@ SotoportegoServer::MessageReceived(BMessage* message)
 			break;
 		case kMsgConnectVPNGate:
 			_HandleConnectVPNGate(message);
+			break;
+
+		case kMsgSaveVPNGate:
+			_HandleSaveVPNGate(message);
 			break;
 		case kMsgSetExitNode:
 		{
@@ -1200,60 +1206,6 @@ SotoportegoServer::_HandleVPNGateFetched(BMessage* message)
 }
 
 
-// Minimal RFC 4648 base64 decoder. Returns true on success and writes the
-// raw bytes into `out`; returns false if `in` contains stray characters or
-// has invalid padding.
-static bool
-decode_base64(const char* in, std::string& out)
-{
-	static const int kTable[256] = {
-		// Initialise to -1 by relying on C++ zero-init then patch the valid
-		// alphabet at runtime once. The compiler still folds this into a
-		// table; clarity beats premature golf.
-		-2
-	};
-	static int kReady = 0;
-	static int kReal[256];
-	if (!kReady) {
-		for (int i = 0; i < 256; i++)
-			kReal[i] = -1;
-		const char* alpha =
-			"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-		for (int i = 0; i < 64; i++)
-			kReal[(unsigned char)alpha[i]] = i;
-		kReady = 1;
-	}
-	(void)kTable;
-
-	int buffer = 0;
-	int bits = 0;
-	out.clear();
-	for (const char* p = in; *p; p++) {
-		unsigned char c = (unsigned char)*p;
-		if (c == ' ' || c == '\t' || c == '\r' || c == '\n')
-			continue;
-		if (c == '=')
-			break;
-		int v = kReal[c];
-		if (v < 0)
-			return false;
-		buffer = (buffer << 6) | v;
-		bits += 6;
-		if (bits >= 8) {
-			bits -= 8;
-			out.push_back((char)((buffer >> bits) & 0xFF));
-		}
-	}
-	// A valid base64 stream never ends with a lone 6-bit group: 6 leftover
-	// bits means the input length was 1 mod 4, i.e. truncated mid-quantum.
-	// Reject it rather than returning bytes that are silently missing their
-	// tail (matches the "invalid padding" promise in the comment above).
-	if (bits >= 6)
-		return false;
-	return true;
-}
-
-
 // Reduce a name to a safe filename component: ASCII alnum plus dot, dash and
 // underscore; anything else becomes '_' so a crafted name can't walk out of
 // the target directory ("../../etc/passwd"). Falls back to `fallback` when the
@@ -1329,10 +1281,13 @@ SotoportegoServer::_WriteVPNGateConfig(const char* host,
 	out.Append(safe.String());
 
 	std::string decoded;
-	if (!decode_base64(base64Body, decoded) || decoded.empty()) {
+	if (!VPNGateConfig::DecodeBase64(base64Body, decoded) || decoded.empty()) {
 		printf("[server] vpngate: base64 decode failed for %s\n", host);
 		return BString();
 	}
+	// The catalogue's configs leave auth-user-pass commented out; without it
+	// openvpn never sends vpngate's vpn/vpn and the server says AUTH_FAILED.
+	decoded = VPNGateConfig::WithAuthUserPass(decoded);
 
 	BFile file(out.Path(), B_WRITE_ONLY | B_CREATE_FILE | B_ERASE_FILE);
 	if (file.InitCheck() != B_OK)
@@ -1409,4 +1364,52 @@ SotoportegoServer::_HandleConnectVPNGate(BMessage* message)
 		connect.AddString(kFieldPassword, pass);
 
 	_HandleConnect(&connect);
+}
+
+
+void
+SotoportegoServer::_HandleSaveVPNGate(BMessage* message)
+{
+	const char* host = NULL;
+	const char* base64 = NULL;
+	const char* name = NULL;
+	if (message->FindString(kFieldVPNGateHost, &host) != B_OK || host == NULL
+			|| message->FindString(kFieldVPNGateConfigBase64, &base64) != B_OK
+			|| base64 == NULL
+			|| message->FindString(kFieldProfileName, &name) != B_OK
+			|| name == NULL || name[0] == '\0') {
+		printf("[server] save-vpngate rejected: missing host/config/name\n");
+		return;
+	}
+
+	// Stage through the same path a map connect uses (so the saved config
+	// gets the auth-user-pass fix too), then read it like an imported .ovpn
+	// so the profile shows the real remote, port and protocol.
+	BString cachePath = _WriteVPNGateConfig(host, base64);
+	VPNProfile profile;
+	if (cachePath.Length() == 0
+			|| !OpenVPNConfigParser::ParseFile(cachePath.String(), profile)) {
+		printf("[server] save-vpngate '%s': could not stage the config\n",
+			host);
+		return;
+	}
+	profile.fName = name;
+	profile.fBackendType = VPN_BACKEND_OPENVPN;
+	profile.fUsername = "vpn";	// vpngate's public credentials
+	if (profile.fServer.Length() == 0)
+		profile.fServer = host;
+
+	// The cache file is rewritten on the next connect to this host; copy it
+	// into the profile store so the profile owns a stable config.
+	_StageImportedConfig(profile);
+
+	status_t result = fProfiles.Save(profile);
+	if (result != B_OK) {
+		printf("[server] save-vpngate '%s' failed: %s\n", name,
+			strerror(result));
+		return;
+	}
+	printf("[server] saved vpngate profile '%s' (%s:%u %s)\n", name,
+		profile.fServer.String(), profile.fPort, profile.fProtocol.String());
+	_BroadcastProfileList();
 }
