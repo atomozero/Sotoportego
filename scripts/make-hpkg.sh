@@ -12,7 +12,7 @@ set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 
-VERSION=0.2.5-1
+VERSION=0.2.6-1
 
 # Derive the build architecture from the machine we're building on (x86_64, x86,
 # ...) instead of hard-coding it, so the same script produces a correct package
