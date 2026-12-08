@@ -137,6 +137,25 @@ looks_like_ipv4(const BString& s)
 }
 
 
+// The flags column of `route`'s table: letters and dashes, e.g. "D-----" or
+// "--HL--".
+static bool
+is_flags_token(const BString& s)
+{
+	if (s.Length() == 0)
+		return false;
+	bool hasDash = false;
+	for (int32 i = 0; i < s.Length(); i++) {
+		char c = s.ByteAt(i);
+		if (c == '-')
+			hasDash = true;
+		else if (c < 'A' || c > 'Z')
+			return false;
+	}
+	return hasDash;
+}
+
+
 // One parsed line of `route`'s IPv4 table.
 struct RouteLine {
 	BString	destination;
@@ -146,10 +165,10 @@ struct RouteLine {
 };
 
 
-// Parse `route`'s table. Haiku prints destination, netmask, the next-hop (if
-// any), flags, and the interface as the last column; the default route is
-// destination 0.0.0.0 / netmask 0.0.0.0. Some versions spell the destination
-// "default" with no netmask column. Returns false when `route` couldn't run.
+// Parse `route`'s table. Haiku prints destination, netmask ("-" for a host
+// route), the next-hop ("-" when none), flags, and the interface as the last
+// column; the default route is destination 0.0.0.0 / netmask 0.0.0.0. Some
+// versions spell the destination "default" with no netmask column. Returns false when `route` couldn't run.
 static bool
 read_route_table(std::vector<RouteLine>& out)
 {
@@ -176,10 +195,22 @@ read_route_table(std::vector<RouteLine>& out)
 			route.netmask = "0.0.0.0";
 			first = 1;
 		} else if (count >= 3 && looks_like_ipv4(tokens[0])
-				&& looks_like_ipv4(tokens[1])) {
+				&& (looks_like_ipv4(tokens[1]) || tokens[1] == "-")) {
 			route.destination = tokens[0];
 			route.netmask = tokens[1];
 			first = 2;
+			// Haiku prints a host route's netmask as "-" and marks it with
+			// an H in the flags column:
+			//   185.1.2.3               -        10.0.2.2 G-H--- iface
+			if (route.netmask == "-") {
+				for (int i = 2; i < count - 1; i++) {
+					if (is_flags_token(tokens[i])
+							&& tokens[i].FindFirst('H') >= 0) {
+						route.netmask = "255.255.255.255";
+						break;
+					}
+				}
+			}
 		} else
 			continue;
 
