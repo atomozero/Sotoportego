@@ -21,6 +21,7 @@ SRCS = \
 	../TSNetmap.cpp \
 	../TSNoise.cpp \
 	../TSPeerSet.cpp \
+	../TSReject6.cpp \
 	../TSStun.cpp \
 	../TSJson.cpp \
 	../WGPeer.cpp \

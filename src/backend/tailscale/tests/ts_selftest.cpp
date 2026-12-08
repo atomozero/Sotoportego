@@ -23,6 +23,7 @@
 #include "TSStun.h"
 #include "WGPeer.h"
 #include "WireGuardCrypto.h"
+#include "TSReject6.h"
 
 using namespace ts;
 
@@ -275,6 +276,88 @@ test_control_framing()
 }
 
 
+// Sum of 16-bit words of the pseudo-header + upper-layer data, including the
+// checksum field: a correct checksum makes it 0xffff.
+static bool ipv6_upper_checksum_ok(const uint8* ip)
+{
+	size_t len = ((size_t)ip[4] << 8) | ip[5];
+	uint32 sum = 0;
+	for (int i = 8; i < 40; i += 2) sum += (ip[i] << 8) | ip[i+1];
+	sum += (uint32)(len >> 16) + (uint32)(len & 0xffff) + ip[6];
+	const uint8* d = ip + 40;
+	for (size_t i = 0; i + 1 < len; i += 2) sum += (d[i] << 8) | d[i+1];
+	if (len & 1) sum += d[len-1] << 8;
+	while (sum >> 16) sum = (sum & 0xffff) + (sum >> 16);
+	return sum == 0xffff;
+}
+
+static void
+test_ipv6_reject()
+{
+	// A TCP SYN from fd7a:115c:a1e0::1 port 50000 to fd7a:115c:a1e0::2:22.
+	uint8 syn[60];
+	memset(syn, 0, sizeof(syn));
+	syn[0] = 0x60; syn[5] = 20; syn[6] = 6; syn[7] = 64;
+	const uint8 a[16] = {0xfd,0x7a,0x11,0x5c,0xa1,0xe0,0,0,0,0,0,0,0,0,0,1};
+	const uint8 b[16] = {0xfd,0x7a,0x11,0x5c,0xa1,0xe0,0,0,0,0,0,0,0,0,0,2};
+	memcpy(syn + 8, a, 16); memcpy(syn + 24, b, 16);
+	uint8* t = syn + 40;
+	t[0] = 0xc3; t[1] = 0x50;			// sport 50000
+	t[3] = 22;							// dport 22
+	t[4] = 0x11; t[5] = 0x22; t[6] = 0x33; t[7] = 0x44;	// seq
+	t[12] = 5 << 4; t[13] = 0x02;		// SYN
+
+	uint8 out[1280];
+	size_t n = BuildIPv6Reject(syn, sizeof(syn), out, sizeof(out));
+	CHECK(n == 60, "IPv6 reject: TCP SYN -> 60-byte RST");
+	CHECK(memcmp(out + 8, b, 16) == 0 && memcmp(out + 24, a, 16) == 0,
+		"IPv6 reject: addresses swapped");
+	CHECK(out[40] == 0 && out[41] == 22 && out[42] == 0xc3 && out[43] == 0x50,
+		"IPv6 reject: ports swapped");
+	CHECK(out[53] == 0x14, "IPv6 reject: RST+ACK on a SYN");
+	CHECK(out[48] == 0x11 && out[49] == 0x22 && out[50] == 0x33
+		&& out[51] == 0x45, "IPv6 reject: acks seq+1");
+	CHECK(ipv6_upper_checksum_ok(out), "IPv6 reject: TCP checksum");
+
+	// A RST is never answered.
+	t[13] = 0x04;
+	CHECK(BuildIPv6Reject(syn, sizeof(syn), out, sizeof(out)) == 0,
+		"IPv6 reject: RST gets no answer");
+	// A segment with ACK: RST whose seq is that ack.
+	t[13] = 0x10; t[8] = 0xaa; t[9] = 0xbb; t[10] = 0xcc; t[11] = 0xdd;
+	n = BuildIPv6Reject(syn, sizeof(syn), out, sizeof(out));
+	CHECK(n == 60 && out[53] == 0x04 && out[44] == 0xaa && out[47] == 0xdd,
+		"IPv6 reject: RST seq = ack");
+
+	// UDP to port 53 -> ICMPv6 port unreachable quoting the packet.
+	uint8 udp[52];
+	memset(udp, 0, sizeof(udp));
+	udp[0] = 0x60; udp[5] = 12; udp[6] = 17; udp[7] = 64;
+	memcpy(udp + 8, a, 16); memcpy(udp + 24, b, 16);
+	udp[40] = 0x30; udp[41] = 0x39; udp[43] = 53; udp[45] = 12;
+	n = BuildIPv6Reject(udp, sizeof(udp), out, sizeof(out));
+	CHECK(n == 40 + 8 + 52 && out[6] == 58 && out[40] == 1 && out[41] == 4,
+		"IPv6 reject: UDP -> ICMPv6 port unreachable");
+	CHECK(memcmp(out + 48, udp, 52) == 0, "IPv6 reject: ICMPv6 quotes packet");
+	CHECK(ipv6_upper_checksum_ok(out), "IPv6 reject: ICMPv6 checksum");
+
+	// Multicast destination, ICMPv6 and IPv4 get no answer.
+	udp[24] = 0xff;
+	CHECK(BuildIPv6Reject(udp, sizeof(udp), out, sizeof(out)) == 0,
+		"IPv6 reject: multicast ignored");
+	udp[24] = 0xfd; udp[6] = 58;
+	CHECK(BuildIPv6Reject(udp, sizeof(udp), out, sizeof(out)) == 0,
+		"IPv6 reject: ICMPv6 ignored");
+	udp[0] = 0x45;
+	CHECK(BuildIPv6Reject(udp, sizeof(udp), out, sizeof(out)) == 0,
+		"IPv6 reject: IPv4 ignored");
+	// Truncated: payload length beyond the buffer.
+	syn[5] = 200; syn[0] = 0x60;
+	CHECK(BuildIPv6Reject(syn, sizeof(syn), out, sizeof(out)) == 0,
+		"IPv6 reject: truncated ignored");
+}
+
+
 int main()
 {
 	printf("Tailscale backend self-test (offline)\n");
@@ -287,6 +370,7 @@ int main()
 	test_netmap_peers_dns_route();
 	test_pathstate();
 	test_control_framing();
+	test_ipv6_reject();
 	printf("---\n%d passed, %d failed\n", sPass, sFail);
 	return sFail == 0 ? 0 : 1;
 }

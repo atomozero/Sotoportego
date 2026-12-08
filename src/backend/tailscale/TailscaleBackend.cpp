@@ -29,6 +29,7 @@
 #include "TSMap.h"
 #include "TSRegister.h"
 #include "TunDevice.h"
+#include "TSReject6.h"
 #include "WireGuardCrypto.h"		// RandomBytes
 
 
@@ -557,6 +558,18 @@ void
 TailscaleBackend::_HandleDiscoPacket(const uint8* buf, size_t len,
 	const struct sockaddr_in& from)
 {
+	_HandleDisco(buf, len, &from, NULL);
+}
+
+
+// A disco message either came straight over UDP (`from`) or was relayed by
+// DERP (`derpSrc`, the sender's node key). Peers send their pings over DERP
+// too -- to our home region, the only path they have until a direct one is
+// found -- so those must be answered over DERP as well.
+void
+TailscaleBackend::_HandleDisco(const uint8* buf, size_t len,
+	const struct sockaddr_in* from, const uint8* derpSrc)
+{
 	uint8 sender[32];
 	uint8 payload[128];
 	ssize_t pl = ts::DiscoOpen(buf, len, fIdentity.DiscoPrivate(), sender,
@@ -564,9 +577,17 @@ TailscaleBackend::_HandleDiscoPacket(const uint8* buf, size_t len,
 	if (pl < 0)
 		return;
 
+	// The source we observed. For DERP, Tailscale spells "via DERP region N"
+	// as the magic address 127.3.3.40:N.
 	char ip[16];
-	inet_ntop(AF_INET, &from.sin_addr, ip, sizeof(ip));
-	uint16 port = ntohs(from.sin_port);
+	uint16 port;
+	if (from != NULL) {
+		inet_ntop(AF_INET, &from->sin_addr, ip, sizeof(ip));
+		port = ntohs(from->sin_port);
+	} else {
+		strlcpy(ip, "127.3.3.40", sizeof(ip));
+		port = (uint16)(fDerpHomeRegion > 0 ? fDerpHomeRegion : 0);
+	}
 	uint8 type = ts::DiscoMessageType(payload, (size_t)pl);
 
 	if (type == ts::DISCO_PING) {
@@ -580,10 +601,20 @@ TailscaleBackend::_HandleDiscoPacket(const uint8* buf, size_t len,
 		uint8 pkt[256];
 		ssize_t sn = ts::DiscoSeal(pkt, sizeof(pkt), fIdentity.DiscoPublic(),
 			fIdentity.DiscoPrivate(), sender, pong, pn);
-		if (sn > 0)
-			fMagicSock.SendTo((struct sockaddr*)&from, sizeof(from), pkt, sn);
-	} else if (type == ts::DISCO_PONG) {
-		// A pong means the address it arrived from is a working direct path.
+		if (sn <= 0)
+			return;
+		if (from != NULL) {
+			fMagicSock.SendTo((const struct sockaddr*)from, sizeof(*from), pkt,
+				sn);
+		} else {
+			fDerpLock.Lock();
+			if (fDerpUp)
+				fDerp.SendPacket(derpSrc, pkt, (size_t)sn);
+			fDerpLock.Unlock();
+		}
+	} else if (type == ts::DISCO_PONG && from != NULL) {
+		// A pong over UDP means the address it arrived from is a working
+		// direct path. (A pong relayed by DERP proves nothing new.)
 		BString senderHex = ts::TSIdentity::ToHex(sender, 32);
 		BString endpoint;
 		endpoint.SetToFormat("%s:%u", ip, (unsigned)port);
@@ -649,6 +680,17 @@ TailscaleBackend::_HandleWireGuardPacket(const uint8* buf, size_t len)
 		ts::ManagedPeer* p = fSession.Peers().FindBySenderIndex(idx);
 		if (p != NULL)
 			plen = p->wg.Decapsulate(buf, len, out);
+		if (plen > 0 && (out[0] >> 4) == 6) {
+			// The tun is IPv4-only, but peers know our IPv6 tailnet address
+			// too: refuse at once so they fall back to IPv4 instead of
+			// waiting for a timeout (see TSReject6.h).
+			uint8 reject[1280];
+			size_t rn = ts::BuildIPv6Reject(out, (size_t)plen, reject,
+				sizeof(reject));
+			if (rn > 0)
+				_SendToPeer(p, reject, rn);
+			plen = 0;
+		}
 		fSessionLock.Unlock();
 		if (plen > 0 && fTunFd >= 0)
 			write(fTunFd, out, (size_t)plen);	// deliver to the tun
@@ -856,7 +898,8 @@ TailscaleBackend::_AdvertiseDerpHome(const char* lanEndpoint)
 	int status = 0;
 	status_t r = m.Begin(sess.Http2(), fControlHost.String(), version,
 		fIdentity.NodePublic(), fIdentity.DiscoPublic(), fHostname.String(),
-		eps.String(), false /* one-shot, not streamed */, &status);
+		eps.String(), false /* one-shot, not streamed */, fDerpHomeRegion,
+		&status);
 	if (r != B_OK || status != 200) {
 		printf("[tailscale] DERP-home advertise failed (HTTP %d)\n", status);
 		return;
@@ -887,9 +930,13 @@ TailscaleBackend::_RunDerpReader()
 	while (!fStopRequested) {
 		ssize_t n = fDerp.RecvPacket(src, buf, sizeof(buf));
 		if (n > 0) {
-			// A relayed packet is a raw WireGuard message; demux it like a direct
-			// datagram (the receiver index identifies the session).
-			_HandleWireGuardPacket(buf, (size_t)n);
+			// A relayed packet is a disco message or a raw WireGuard one; demux
+			// it like a direct datagram (for WireGuard the receiver index
+			// identifies the session).
+			if (ts::MagicSock::Classify(buf, (size_t)n) == ts::PKT_DISCO)
+				_HandleDisco(buf, (size_t)n, NULL, src);
+			else
+				_HandleWireGuardPacket(buf, (size_t)n);
 			continue;
 		}
 		if (n == 0)
@@ -1721,11 +1768,22 @@ TailscaleBackend::_RunMapSession(ts::ControlSession& session, BMessenger& self,
 		}
 	}
 
+	// After a control reconnect we already have a DERP home: keep announcing
+	// it, or this request's endpoint list and Hostinfo would drop it and
+	// peers would lose their only way to reach us.
+	BString streamEndpoints(endpointsJson);
+	if (fDerpUp && fDerpHomeRegion > 0) {
+		if (streamEndpoints.Length() > 0)
+			streamEndpoints << ",";
+		streamEndpoints << "\"127.3.3.40:" << fDerpHomeRegion << "\"";
+	}
+
 	ts::MapStream map;
 	int status = 0;
 	status_t result = map.Begin(session.Http2(), fControlHost.String(), version,
 		fIdentity.NodePublic(), fIdentity.DiscoPublic(), fHostname.String(),
-		endpointsJson.String(), true /* stream */, &status);
+		streamEndpoints.String(), true /* stream */,
+		fDerpUp ? fDerpHomeRegion : -1, &status);
 	if (result != B_OK || status != 200)
 		return B_IO_ERROR;
 	if (outEstablished != NULL)

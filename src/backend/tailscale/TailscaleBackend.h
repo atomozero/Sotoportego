@@ -145,6 +145,12 @@ private:
 	// upgrade the peer's path to the direct address it arrived from.
 			void				_HandleDiscoPacket(const uint8* buf, size_t len,
 									const struct sockaddr_in& from);
+	// Same, for a disco message from either path: `from` for UDP, or
+	// `derpSrc` (the sender's node key) when DERP relayed it; the pong goes
+	// back the same way.
+			void				_HandleDisco(const uint8* buf, size_t len,
+									const struct sockaddr_in* from,
+									const uint8* derpSrc);
 	// Probe a peer's candidate endpoints with a disco ping (throttled), so a
 	// returning pong can upgrade its path off DERP. Caller holds fSessionLock.
 			void				_SendDiscoPing(ts::ManagedPeer* peer);

@@ -31,6 +31,7 @@ SRCS = \
 	../backend/WireGuardCrypto.cpp \
 	../backend/tailscale/TailscaleBackend.cpp \
 	../backend/tailscale/TSIdentity.cpp \
+	../backend/tailscale/TSReject6.cpp \
 	../backend/tailscale/TSNoise.cpp \
 	../backend/tailscale/TSControl.cpp \
 	../backend/tailscale/TSControlClient.cpp \

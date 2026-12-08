@@ -33,14 +33,15 @@ public:
 
 			// Build the JSON MapRequest for `nodePub` and start the streamed
 			// response on `h2` (kept open for ReadMessage). Fills `outStatus`
-			// with the HTTP status. Returns B_OK if the request was sent and the
+			// with the HTTP status. `preferredDERP` (if > 0) is announced as our
+			// DERP home region. Returns B_OK if the request was sent and the
 			// response headers were read.
 			status_t			Begin(Http2Conn& h2, const char* host,
 									uint16 version, const uint8 nodePub[32],
 									const uint8 discoPub[32],
 									const char* hostname,
 									const char* endpointsJson, bool stream,
-									int* outStatus);
+									int32 preferredDERP, int* outStatus);
 
 			// Read the next length-prefixed MapResponse JSON message into
 			// `outJson`. Returns B_OK with a message, B_ENTRY_NOT_FOUND at clean

@@ -27,7 +27,8 @@ MapStream::MapStream()
 status_t
 MapStream::Begin(Http2Conn& h2, const char* host, uint16 version,
 	const uint8 nodePub[32], const uint8 discoPub[32], const char* hostname,
-	const char* endpointsJson, bool stream, int* outStatus)
+	const char* endpointsJson, bool stream, int32 preferredDERP,
+	int* outStatus)
 {
 	fHttp2 = &h2;
 	fAcc.clear();
@@ -54,6 +55,14 @@ MapStream::Begin(Http2Conn& h2, const char* host, uint16 version,
 	body << "\"IPNVersion\":\"0.1.0\",";
 	body << "\"Hostname\":\"" << (hostname != NULL ? hostname : "haiku") << "\",";
 	body << "\"OS\":\"haiku\"";
+	// Our DERP home region. Current Tailscale clients send WireGuard to a
+	// peer's HomeDERP, which control fills from NetInfo.PreferredDERP; the
+	// legacy 127.3.3.40:N endpoint alone isn't enough, and without this a
+	// peer could never start a session with us (only answer ours).
+	if (preferredDERP > 0) {
+		body << ",\"NetInfo\":{\"PreferredDERP\":" << preferredDERP
+			<< "}";
+	}
 	body << "}";
 	body << "}";
 
