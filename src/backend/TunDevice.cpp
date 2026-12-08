@@ -137,19 +137,29 @@ looks_like_ipv4(const BString& s)
 }
 
 
-bool
-TunDevice::DefaultGateway(BString& gateway, BString& iface)
+// One parsed line of `route`'s IPv4 table.
+struct RouteLine {
+	BString	destination;
+	BString	netmask;
+	BString	gateway;	// empty when the route has no next-hop
+	BString	iface;		// last column
+};
+
+
+// Parse `route`'s table. Haiku prints destination, netmask, the next-hop (if
+// any), flags, and the interface as the last column; the default route is
+// destination 0.0.0.0 / netmask 0.0.0.0. Some versions spell the destination
+// "default" with no netmask column. Returns false when `route` couldn't run.
+static bool
+read_route_table(std::vector<RouteLine>& out)
 {
-	// Parse `route`'s table. Haiku prints the default route as destination
-	// 0.0.0.0 with netmask 0.0.0.0 and the interface as the last column; the
-	// next-hop is the first dotted-quad after the netmask that isn't 0.0.0.0.
+	out.clear();
 	FILE* fp = popen("route", "r");
 	if (fp == NULL)
 		return false;
 
-	bool found = false;
 	char line[512];
-	while (!found && fgets(line, sizeof(line), fp) != NULL) {
+	while (fgets(line, sizeof(line), fp) != NULL) {
 		BString tokens[16];
 		int count = 0;
 		char* save = NULL;
@@ -158,18 +168,91 @@ TunDevice::DefaultGateway(BString& gateway, BString& iface)
 				tok = strtok_r(NULL, " \t\r\n", &save)) {
 			tokens[count++] = tok;
 		}
-		if (count < 3 || tokens[0] != "0.0.0.0" || tokens[1] != "0.0.0.0")
+
+		RouteLine route;
+		int first;
+		if (count >= 2 && tokens[0] == "default") {
+			route.destination = "0.0.0.0";
+			route.netmask = "0.0.0.0";
+			first = 1;
+		} else if (count >= 3 && looks_like_ipv4(tokens[0])
+				&& looks_like_ipv4(tokens[1])) {
+			route.destination = tokens[0];
+			route.netmask = tokens[1];
+			first = 2;
+		} else
 			continue;
 
-		for (int i = 2; i < count - 1; i++) {
+		route.iface = tokens[count - 1];
+		for (int i = first; i < count - 1; i++) {
 			if (looks_like_ipv4(tokens[i]) && tokens[i] != "0.0.0.0") {
-				gateway = tokens[i];
-				iface = tokens[count - 1];
-				found = true;
+				route.gateway = tokens[i];
 				break;
 			}
 		}
+		out.push_back(route);
 	}
-	pclose(fp);
-	return found;
+	int status = pclose(fp);
+	// popen() itself succeeds even when the shell can't find `route`; a 127
+	// exit is the "command not found" signal.
+	if (WIFEXITED(status) && WEXITSTATUS(status) == 127)
+		return false;
+	return true;
+}
+
+
+bool
+TunDevice::ListDefaultRoutes(std::vector<DefaultRoute>& outRoutes)
+{
+	outRoutes.clear();
+	std::vector<RouteLine> table;
+	if (!read_route_table(table))
+		return false;
+	for (size_t i = 0; i < table.size(); i++) {
+		if (table[i].destination != "0.0.0.0" || table[i].netmask != "0.0.0.0")
+			continue;
+		DefaultRoute route;
+		route.gateway = table[i].gateway;
+		route.iface = table[i].iface;
+		outRoutes.push_back(route);
+	}
+	return true;
+}
+
+
+bool
+TunDevice::HasHostRoute(const BString& dest, bool* known)
+{
+	std::vector<RouteLine> table;
+	bool ok = read_route_table(table);
+	if (known != NULL)
+		*known = ok;
+	if (!ok)
+		return false;
+	for (size_t i = 0; i < table.size(); i++) {
+		if (table[i].destination == dest
+				&& table[i].netmask == "255.255.255.255") {
+			return true;
+		}
+	}
+	return false;
+}
+
+
+bool
+TunDevice::DefaultGateway(BString& gateway, BString& iface)
+{
+	// The first default route that has a next-hop -- the carrier's gateway
+	// when no tunnel has taken the default over yet.
+	std::vector<DefaultRoute> routes;
+	if (!ListDefaultRoutes(routes))
+		return false;
+	for (size_t i = 0; i < routes.size(); i++) {
+		if (routes[i].gateway.Length() > 0) {
+			gateway = routes[i].gateway;
+			iface = routes[i].iface;
+			return true;
+		}
+	}
+	return false;
 }

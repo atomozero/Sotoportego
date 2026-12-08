@@ -18,6 +18,7 @@
 #include <unistd.h>
 
 #include <string>
+#include <vector>
 
 #include <Autolock.h>
 #include <Directory.h>
@@ -39,6 +40,16 @@ static const uint32 kMsgReaderExited	= 'oRDr';
 // Posted to the looper (by BMessageRunner fMgmtPoll, and once immediately from
 // Connect) to drive one management-socket connect attempt.
 static const uint32 kMsgTryMgmtConnect	= 'oTMC';
+// Route retry while a CONNECTED is held back, and the live route watchdog.
+static const uint32 kMsgRouteRetry		= 'oRRt';
+static const uint32 kMsgRouteWatch		= 'oRWt';
+
+// CONNECTED is held back until the tunnel owns the default route; retry this
+// many times at this interval before giving up with an error.
+static const int kRouteRetryAttempts		= 10;	// 5s total
+static const bigtime_t kRouteRetryInterval	= 500000;
+// How often the watchdog re-reads the routing table while CONNECTED.
+static const bigtime_t kRouteWatchInterval	= 5000000;
 
 // Reader buffer size; openvpn lines are short.
 static const size_t kReaderBufferSize	= 2048;
@@ -124,7 +135,12 @@ OpenVPNBackend::OpenVPNBackend()
 	fStderrReader(-1),
 	fStopRequested(false),
 	fMgmtPoll(NULL),
-	fMgmtAttempt(0)
+	fMgmtAttempt(0),
+	fRouteRetry(NULL),
+	fRouteRetryAttempt(0),
+	fRouteWatch(NULL),
+	fTunAddressPending(false),
+	fPinCheckUnreliable(false)
 {
 	srand((unsigned)time(NULL) ^ (unsigned)find_thread(NULL));
 }
@@ -323,6 +339,14 @@ OpenVPNBackend::MessageReceived(BMessage* message)
 			_TryMgmtConnect();
 			break;
 
+		case kMsgRouteRetry:
+			_HandleRouteRetry();
+			break;
+
+		case kMsgRouteWatch:
+			_HandleRouteWatch();
+			break;
+
 		case kMsgReaderExited:
 			// The reader is gone; tear the rest down and report Disconnected
 			// (unless we already landed on ERROR from a FATAL/AUTH_FAILED).
@@ -423,7 +447,7 @@ OpenVPNBackend::_SpawnOpenVPN(const VPNProfile& profile)
 	// --route-noexec keeps openvpn out of the routing table; the Haiku
 	// port adds every pushed route on the underlying physical interface
 	// (e.g. wifi) instead of on the tun slot, so redirect-gateway routes
-	// land on wifi and tunnel traffic disappears. _InstallRoutes()
+	// land on wifi and tunnel traffic disappears. _EnsureRoutes()
 	// re-applies the right routes once CONNECTED arrives and
 	// _ScanLogLine has captured ROUTE_GATEWAY + PUSH_REPLY from the
 	// child's stderr.
@@ -458,6 +482,15 @@ OpenVPNBackend::_SpawnOpenVPN(const VPNProfile& profile)
 		// leaves headroom for 60 bytes of TCP/IP plus our tunnel
 		// framing on a standard 1500-byte path.
 		(char*)"--mssfix", (char*)"1300",
+		// Keep the tun device open across openvpn's own soft restarts
+		// (ping-restart, a reset TCP carrier, ...). Without it openvpn
+		// closes and reopens /dev/tun/N on every restart, and the routes
+		// we bound to the interface can vanish with it: after the restart
+		// the session reports CONNECTED again while traffic no longer goes
+		// through the tunnel. The route watchdog below catches that case
+		// too, but not tearing the device down in the first place keeps
+		// the restart window fail-closed.
+		(char*)"--persist-tun",
 		(char*)"--verb", (char*)"3",
 		NULL
 	};
@@ -735,7 +768,7 @@ OpenVPNBackend::_RunStderrLoop()
 	// Crucially we do NOT round-trip through the looper for this: while
 	// Connect() is running on the looper, the management reader can race
 	// us with a CONNECTED event that arrives at the looper queue before
-	// our log lines do, and _InstallRoutes would then see empty fields.
+	// our log lines do, and _EnsureRoutes would then see empty fields.
 	char buffer[kReaderBufferSize];
 	std::string line;
 	while (true) {
@@ -832,7 +865,12 @@ OpenVPNBackend::_Cleanup(bool wait)
 {
 	// Cancel any in-flight management-connect poll first, so a straggling
 	// tick can't fire a second teardown or spawn a reader after we're gone.
+	// Same for the route retry/watchdog: they must not re-add tunnel routes
+	// while we're restoring the carrier's.
 	_StopMgmtPoll();
+	_StopRouteRetry();
+	_StopRouteWatch();
+	fTunAddressPending = false;
 
 	if (fSocket >= 0) {
 		// Closing kicks any blocked recv() in the reader thread, if it is
@@ -889,7 +927,7 @@ OpenVPNBackend::_Cleanup(bool wait)
 		fPid = -1;
 	}
 
-	// Drop the routes we installed in _InstallRoutes BEFORE tearing the tun
+	// Drop the routes we installed in _EnsureRoutes BEFORE tearing the tun
 	// device down, otherwise the route command can fail when the interface
 	// is already gone.
 	_RemoveRoutes();
@@ -1010,47 +1048,40 @@ OpenVPNBackend::_HandleManagementEvent(const OpenVPNEvent& event)
 					fLocalIP = event.localIP.c_str();
 				if (!event.remoteIP.empty())
 					fRemoteIP = event.remoteIP.c_str();
-				// Snapshot the values harvested off the stderr stream
-				// behind fScanLock so we read a coherent picture even if
-				// the stderr reader is still in the middle of writing
-				// them. Reading via the lock guarantees we either see
-				// nothing (empty Strings) or the fully assigned values --
-				// never a torn copy.
-				BString tunPeerSnapshot;
-				{
-					BAutolock guard(fScanLock);
-					tunPeerSnapshot = fTunPeer;
-				}
+
 				// The Haiku openvpn port runs `/bin/ifconfig tun inet
 				// <ip> <peer> ...` itself, but it passes the unqualified
 				// "tun" name and ifconfig rejects it with "No such
 				// device". --ifconfig-noexec keeps openvpn out of our
-				// way; we do the call here with the slot we actually
-				// own. fTunPeer comes from the PUSH_REPLY's
-				// route-gateway, captured by _ScanLogLine.
-				if (fTunInterface.Length() > 0 && fLocalIP.Length() > 0
-						&& tunPeerSnapshot.Length() > 0) {
-					const char* const ifconfigUp[] = {
-						"ifconfig", fTunInterface.String(), "inet",
-						fLocalIP.String(), tunPeerSnapshot.String(),
-						"mtu", "1500", "up", NULL
-					};
-					TunDevice::RunIfconfig(ifconfigUp);
+				// way; we do the call ourselves with the slot we own.
+				fTunAddressPending = !_ConfigureTunAddress();
+
+				// event.remoteIP is the VPN server's public IP. On a soft
+				// restart it can differ from the previous session's (a
+				// multi-remote profile, a round-robin hostname), so the
+				// server pin is re-checked on every CONNECTED, not only
+				// the first one.
+				BString serverIP(event.remoteIP.c_str());
+				if (serverIP.Length() == 0)
+					serverIP = fInstalledServerIP;
+
+				// Do NOT tell clients "Connected" before the tunnel really
+				// owns the default route. Reporting it first is how a
+				// session ended up showing Connected while traffic went
+				// out on the carrier in the clear.
+				const char* detail = event.stateDetail.empty()
+					? NULL : event.stateDetail.c_str();
+				if (fTunAddressPending || !_EnsureRoutes(serverIP)) {
+					_StartRouteRetry(serverIP, detail);
+					break;
 				}
-				// All the values needed for the route fix-up have been
-				// scanned out of the preceding log lines (ROUTE_GATEWAY
-				// and PUSH_REPLY). event.remoteIP is the VPN server's
-				// public IP, the third piece we need.
-				if (fRoutesInstalled) {
-					// This is a CONNECTED arriving after a soft restart
-					// (ping-restart -> reconnect): the routes are still
-					// in place but they aim at the previous tunnel
-					// peer. Swap just the default route to the new one.
-					_RefreshTunRoute();
-				} else {
-					_InstallRoutes(BString(event.remoteIP.c_str()));
-				}
+				_StopRouteRetry();
+				fPendingDetail = detail != NULL ? detail : "";
+				_ReportConnected();
+				break;
 			}
+			// Any other state supersedes a CONNECTED we were holding back.
+			_StopRouteRetry();
 			_SetState(event.mappedState,
 				event.stateDetail.empty() ? NULL : event.stateDetail.c_str());
 			break;
@@ -1185,12 +1216,63 @@ OpenVPNBackend::_ScanLogLine(const std::string& line)
 }
 
 
-void
-OpenVPNBackend::_InstallRoutes(const BString& vpnServerIP)
+// A default route belongs to the tunnel when it sits on our tun slot -- or,
+// should `route` spell the interface differently than ifconfig does, when its
+// next-hop is the in-tunnel peer (an address only reachable through the tun).
+static bool
+is_tunnel_route(const TunDevice::DefaultRoute& route, const BString& tunIface,
+	const BString& tunPeer)
 {
-	if (fRoutesInstalled)
-		return;
+	if (tunIface.Length() > 0 && route.iface == tunIface)
+		return true;
+	return tunPeer.Length() > 0 && route.gateway == tunPeer;
+}
 
+
+static void
+delete_default_route(const TunDevice::DefaultRoute& route)
+{
+	if (route.gateway.Length() > 0) {
+		const char* const argv[] = {
+			"route", "delete", route.iface.String(), "inet", "0.0.0.0",
+			"gw", route.gateway.String(), "netmask", "0.0.0.0", NULL
+		};
+		TunDevice::RunRoute(argv);
+	} else {
+		const char* const argv[] = {
+			"route", "delete", route.iface.String(), "inet", "0.0.0.0",
+			"netmask", "0.0.0.0", NULL
+		};
+		TunDevice::RunRoute(argv);
+	}
+}
+
+
+bool
+OpenVPNBackend::_ConfigureTunAddress()
+{
+	BString tunPeer;
+	{
+		BAutolock guard(fScanLock);
+		tunPeer = fTunPeer;
+	}
+	if (fTunInterface.Length() == 0 || fLocalIP.Length() == 0
+			|| tunPeer.Length() == 0) {
+		return false;
+	}
+	const char* const ifconfigUp[] = {
+		"ifconfig", fTunInterface.String(), "inet",
+		fLocalIP.String(), tunPeer.String(),
+		"mtu", "1500", "up", NULL
+	};
+	TunDevice::RunIfconfig(ifconfigUp);
+	return true;
+}
+
+
+bool
+OpenVPNBackend::_EnsureRoutes(const BString& vpnServerIP)
+{
 	// Snapshot the values harvested off the stderr stream behind
 	// fScanLock. We make local copies so the rest of this routine -- with
 	// its many TunDevice::RunRoute() calls -- can stay outside the lock.
@@ -1204,94 +1286,333 @@ OpenVPNBackend::_InstallRoutes(const BString& vpnServerIP)
 		tunPeer = fTunPeer;
 	}
 
-	// All three values are needed -- without them we can't even guess at the
-	// right route commands, so refuse rather than do something destructive.
-	if (origGateway.Length() == 0 || origGatewayIface.Length() == 0
-			|| tunPeer.Length() == 0 || vpnServerIP.Length() == 0) {
-		fprintf(stderr,
-			"[OpenVPN] missing routing info, skipping route fix-up "
-			"(server=%s gw=%s iface=%s peer=%s)\n",
-			vpnServerIP.String(),
-			origGateway.String(),
-			origGatewayIface.String(),
-			tunPeer.String());
-		return;
+	// openvpn's ROUTE_GATEWAY line is the preferred source for the carrier
+	// route, but if it never made it through the log pipe read the table
+	// ourselves -- as long as the tunnel hasn't taken the default over yet
+	// (then the only default left would be ours, not the carrier's).
+	if ((origGateway.Length() == 0 || origGatewayIface.Length() == 0)
+			&& !fRoutesInstalled) {
+		BString gateway, iface;
+		if (TunDevice::DefaultGateway(gateway, iface)
+				&& iface != fTunInterface) {
+			origGateway = gateway;
+			origGatewayIface = iface;
+			BAutolock guard(fScanLock);
+			fOrigGateway = gateway;
+			fOrigGatewayIface = iface;
+			printf("[OpenVPN] carrier route read from the table: %s via %s\n",
+				gateway.String(), iface.String());
+		}
 	}
 
-	// 1) Pin the VPN server to the underlying default route so openvpn's
-	// UDP/TCP packets don't try to flow back through the tunnel they're
-	// carrying.
-	const char* const serverPin[] = {
-		"route", "add", origGatewayIface.String(), "inet",
-		vpnServerIP.String(), "gw", origGateway.String(),
-		"netmask", "255.255.255.255", NULL
-	};
-	TunDevice::RunRoute(serverPin);
+	// All of these are needed -- without them we can't even guess at the
+	// right route commands, so refuse rather than do something destructive.
+	// The caller holds CONNECTED back and retries.
+	if (origGateway.Length() == 0 || origGatewayIface.Length() == 0
+			|| tunPeer.Length() == 0 || vpnServerIP.Length() == 0
+			|| fTunInterface.Length() == 0) {
+		fprintf(stderr,
+			"[OpenVPN] routing info not complete yet "
+			"(server=%s gw=%s iface=%s peer=%s)\n",
+			vpnServerIP.String(), origGateway.String(),
+			origGatewayIface.String(), tunPeer.String());
+		return false;
+	}
 
-	// 2) Drop the existing default route. We originally installed two /1
-	// halves on top of the wifi /0 hoping longest-prefix match would do
-	// the right thing, but Haiku's routing keeps preferring the /0 and
-	// traffic stays on wifi -- verified with `ping 8.8.8.8` returning a
-	// local-LAN-speed latency while the tunnel was up. The only reliable
-	// pattern is to replace the default outright.
-	const char* const dropDefault[] = {
-		"route", "delete", origGatewayIface.String(), "inet", "0.0.0.0",
-		"gw", origGateway.String(), "netmask", "0.0.0.0", NULL
-	};
-	TunDevice::RunRoute(dropDefault);
+	std::vector<TunDevice::DefaultRoute> routes;
+	bool tableKnown = TunDevice::ListDefaultRoutes(routes);
 
-	// 3) Install our own default route pointing at the tunnel peer.
-	const char* const addDefault[] = {
-		"route", "add", fTunInterface.String(), "inet", "0.0.0.0",
-		"gw", tunPeer.String(), "netmask", "0.0.0.0", NULL
-	};
-	TunDevice::RunRoute(addDefault);
+	// 1) Pin the VPN server to the carrier so openvpn's own UDP/TCP
+	// packets don't try to flow back through the tunnel they're carrying.
+	// Re-done when a soft restart lands on a different server address, or
+	// when the pin is gone from the table (a carrier bounce flushes the
+	// routes on that interface): without it openvpn's packets go into the
+	// tunnel they carry and the session can never come back.
+	bool serverChanged = fInstalledServerIP != vpnServerIP;
+	if (serverChanged || _PinMissing()) {
+		if (serverChanged && fInstalledServerIP.Length() > 0) {
+			const char* const dropPin[] = {
+				"route", "delete", origGatewayIface.String(), "inet",
+				fInstalledServerIP.String(), "gw", origGateway.String(),
+				"netmask", "255.255.255.255", NULL
+			};
+			TunDevice::RunRoute(dropPin);
+		}
+		const char* const serverPin[] = {
+			"route", "add", origGatewayIface.String(), "inet",
+			vpnServerIP.String(), "gw", origGateway.String(),
+			"netmask", "255.255.255.255", NULL
+		};
+		if (!TunDevice::RunRoute(serverPin) && !serverChanged) {
+			// `route add` refused a pin we believed missing: it is most
+			// likely there and our parser can't see host routes in this
+			// Haiku's `route` output. Stop checking rather than retry
+			// every watchdog tick.
+			fprintf(stderr, "[OpenVPN] cannot verify the server pin in the "
+				"routing table; no longer checking it\n");
+			fPinCheckUnreliable = true;
+		}
+		fInstalledServerIP = vpnServerIP;
+	}
 
-	fInstalledServerIP = vpnServerIP;
+	// 2) Remove every carrier default route. Two /1 halves on top of the
+	// carrier /0 don't work: Haiku's routing keeps preferring the /0 and
+	// traffic stays on the carrier. So the default has to be replaced
+	// outright -- and a default that came back since (a DHCP renew, a
+	// network change) has to go again, or traffic leaks around the tunnel.
+	// 3) Drop a tunnel default that still targets a previous session's
+	// peer, then make sure one targets the current peer.
+	bool haveTunDefault = false;
+	if (tableKnown) {
+		for (size_t i = 0; i < routes.size(); i++) {
+			const TunDevice::DefaultRoute& route = routes[i];
+			if (!is_tunnel_route(route, fTunInterface, tunPeer)
+					&& !is_tunnel_route(route, fTunInterface,
+						fInstalledTunPeer)) {
+				delete_default_route(route);
+				_RememberRemovedDefault(route, origGateway, origGatewayIface);
+			} else if (route.gateway == tunPeer) {
+				haveTunDefault = true;
+			} else {
+				delete_default_route(route);
+			}
+		}
+	} else {
+		// Can't read the table: fall back to the blind commands.
+		TunDevice::DefaultRoute carrier;
+		carrier.gateway = origGateway;
+		carrier.iface = origGatewayIface;
+		delete_default_route(carrier);
+		if (fInstalledTunPeer.Length() > 0 && fInstalledTunPeer != tunPeer) {
+			TunDevice::DefaultRoute stale;
+			stale.gateway = fInstalledTunPeer;
+			stale.iface = fTunInterface;
+			delete_default_route(stale);
+		}
+	}
+
+	if (!haveTunDefault) {
+		const char* const addDefault[] = {
+			"route", "add", fTunInterface.String(), "inet", "0.0.0.0",
+			"gw", tunPeer.String(), "netmask", "0.0.0.0", NULL
+		};
+		TunDevice::RunRoute(addDefault);
+	}
+
+	if (fInstalledTunPeer.Length() > 0 && fInstalledTunPeer != tunPeer) {
+		printf("[OpenVPN] tunnel peer changed: %s -> %s\n",
+			fInstalledTunPeer.String(), tunPeer.String());
+	}
 	fInstalledTunPeer = tunPeer;
 	fRoutesInstalled = true;
 
 	// Persist the values _ApplyRestore would need so a crashed daemon can
-	// undo this on its next launch. Best-effort: a failed write is logged
-	// but doesn't stop the connection from coming up.
+	// undo this on its next launch. Best-effort.
 	_WriteSessionFile();
+
+	bool known = true;
+	bool ok = _RoutesLookRight(&known);
+	if (!known) {
+		// Without a readable table we can only trust the commands above.
+		fprintf(stderr, "[OpenVPN] cannot read the routing table to verify "
+			"the tunnel routes\n");
+		return true;
+	}
+	return ok;
+}
+
+
+bool
+OpenVPNBackend::_PinMissing()
+{
+	if (fPinCheckUnreliable || fInstalledServerIP.Length() == 0)
+		return false;
+	bool known = true;
+	bool present = TunDevice::HasHostRoute(fInstalledServerIP, &known);
+	if (!known)
+		return false;
+	if (!present) {
+		fprintf(stderr, "[OpenVPN] server pin %s missing from the routing "
+			"table\n", fInstalledServerIP.String());
+	}
+	return !present;
 }
 
 
 void
-OpenVPNBackend::_RefreshTunRoute()
+OpenVPNBackend::_RememberRemovedDefault(const TunDevice::DefaultRoute& route,
+	const BString& origGateway, const BString& origGatewayIface)
 {
-	// Called from the CONNECTED handler when fRoutesInstalled is already
-	// true (i.e. openvpn did a soft restart). The VPN server's public IP
-	// and the carrier-side default route haven't changed, but the tunnel
-	// peer the server hands out CAN: when that happens the kernel route
-	// still points at the dead peer from the previous session and no
-	// traffic flows -- the symptom the user sees is a perpetual
-	// ping-restart loop.
-	BString newPeer;
-	{
-		BAutolock guard(fScanLock);
-		newPeer = fTunPeer;
+	// The carrier route openvpn reported is restored by _ApplyRestore.
+	if (route.gateway == origGateway && route.iface == origGatewayIface)
+		return;
+	for (size_t i = 0; i < fRemovedDefaults.size(); i++) {
+		if (fRemovedDefaults[i].gateway == route.gateway
+				&& fRemovedDefaults[i].iface == route.iface) {
+			return;
+		}
 	}
-	if (newPeer.Length() == 0 || newPeer == fInstalledTunPeer)
+	fRemovedDefaults.push_back(route);
+}
+
+
+bool
+OpenVPNBackend::_RoutesLookRight(bool* known) const
+{
+	std::vector<TunDevice::DefaultRoute> routes;
+	if (!TunDevice::ListDefaultRoutes(routes)) {
+		if (known != NULL)
+			*known = false;
+		return false;
+	}
+	if (known != NULL)
+		*known = true;
+
+	bool tunDefault = false;
+	bool otherDefault = false;
+	for (size_t i = 0; i < routes.size(); i++) {
+		if (is_tunnel_route(routes[i], fTunInterface, fInstalledTunPeer))
+			tunDefault = true;
+		else {
+			otherDefault = true;
+			fprintf(stderr, "[OpenVPN] default route outside the tunnel: "
+				"gw=%s iface=%s\n", routes[i].gateway.String(),
+				routes[i].iface.String());
+		}
+	}
+	if (!tunDefault) {
+		fprintf(stderr, "[OpenVPN] no default route on %s\n",
+			fTunInterface.String());
+	}
+	return tunDefault && !otherDefault;
+}
+
+
+void
+OpenVPNBackend::_StartRouteRetry(const BString& vpnServerIP,
+	const char* detail)
+{
+	_StopRouteRetry();
+	fPendingServerIP = vpnServerIP;
+	fPendingDetail = detail != NULL ? detail : "";
+	fRouteRetryAttempt = 0;
+
+	BMessage tick(kMsgRouteRetry);
+	fRouteRetry = new BMessageRunner(BMessenger(this), &tick,
+		kRouteRetryInterval);
+	if (fRouteRetry == NULL || fRouteRetry->InitCheck() != B_OK) {
+		_StopRouteRetry();
+		_SetState(VPN_STATE_ERROR, "could not route traffic into the tunnel");
+		Disconnect();
+		return;
+	}
+	printf("[OpenVPN] tunnel is up but routes are not in place yet; "
+		"holding back Connected\n");
+}
+
+
+void
+OpenVPNBackend::_StopRouteRetry()
+{
+	delete fRouteRetry;
+	fRouteRetry = NULL;
+	fRouteRetryAttempt = 0;
+}
+
+
+void
+OpenVPNBackend::_HandleRouteRetry()
+{
+	// Straggler tick after we already stopped the runner.
+	if (fRouteRetry == NULL)
+		return;
+	if (fStopRequested) {
+		_StopRouteRetry();
+		return;
+	}
+
+	if (fTunAddressPending)
+		fTunAddressPending = !_ConfigureTunAddress();
+
+	if (!fTunAddressPending) {
+		BString serverIP = fPendingServerIP;
+		if (_EnsureRoutes(serverIP)) {
+			_StopRouteRetry();
+			_ReportConnected();
+			return;
+		}
+	}
+
+	if (++fRouteRetryAttempt >= kRouteRetryAttempts) {
+		_StopRouteRetry();
+		// Fail closed: tear the session down instead of leaving a tunnel
+		// up that traffic may be bypassing. _Cleanup restores the routes.
+		_SetState(VPN_STATE_ERROR, "could not route traffic into the tunnel");
+		Disconnect();
+	}
+}
+
+
+void
+OpenVPNBackend::_ReportConnected()
+{
+	_SetState(VPN_STATE_CONNECTED,
+		fPendingDetail.Length() > 0 ? fPendingDetail.String() : NULL);
+	fPendingDetail = "";
+	fPendingServerIP = "";
+	_StartRouteWatch();
+}
+
+
+void
+OpenVPNBackend::_StartRouteWatch()
+{
+	_StopRouteWatch();
+	BMessage tick(kMsgRouteWatch);
+	fRouteWatch = new BMessageRunner(BMessenger(this), &tick,
+		kRouteWatchInterval);
+	if (fRouteWatch == NULL || fRouteWatch->InitCheck() != B_OK) {
+		fprintf(stderr, "[OpenVPN] could not start the route watchdog\n");
+		_StopRouteWatch();
+	}
+}
+
+
+void
+OpenVPNBackend::_StopRouteWatch()
+{
+	delete fRouteWatch;
+	fRouteWatch = NULL;
+}
+
+
+void
+OpenVPNBackend::_HandleRouteWatch()
+{
+	if (fRouteWatch == NULL || fStopRequested)
+		return;
+	// Only a live session is checked: during openvpn's own restart the
+	// state is Reconnecting and the next CONNECTED re-runs _EnsureRoutes.
+	if (fState != VPN_STATE_CONNECTED || !fRoutesInstalled)
 		return;
 
-	const char* const dropOld[] = {
-		"route", "delete", fTunInterface.String(), "inet", "0.0.0.0",
-		"gw", fInstalledTunPeer.String(), "netmask", "0.0.0.0", NULL
-	};
-	TunDevice::RunRoute(dropOld);
+	bool known = true;
+	bool defaultOk = _RoutesLookRight(&known) || !known;
+	if (defaultOk && !_PinMissing())
+		return;
 
-	const char* const addNew[] = {
-		"route", "add", fTunInterface.String(), "inet", "0.0.0.0",
-		"gw", newPeer.String(), "netmask", "0.0.0.0", NULL
-	};
-	TunDevice::RunRoute(addNew);
+	fprintf(stderr, "[OpenVPN] route watchdog: tunnel routes changed "
+		"under us; repairing\n");
+	if (_EnsureRoutes(fInstalledServerIP)) {
+		printf("[OpenVPN] route watchdog: tunnel routes restored\n");
+		return;
+	}
 
-	printf("[OpenVPN] tunnel peer changed on reconnect: %s -> %s\n",
-		fInstalledTunPeer.String(), newPeer.String());
-	fInstalledTunPeer = newPeer;
-	_WriteSessionFile();
+	// Could not repair it: stop claiming Connected and have openvpn restart
+	// the session; its next CONNECTED goes through _EnsureRoutes again (and
+	// fails closed with an error if the routes still can't be put back).
+	_SetState(VPN_STATE_RECONNECTING, "tunnel route lost");
+	_SendCommand("signal SIGUSR1");
 }
 
 
@@ -1307,6 +1628,19 @@ OpenVPNBackend::_RemoveRoutes()
 	// default in place.
 	_ApplyRestore(fTunInterface, fInstalledTunPeer, fOrigGateway,
 		fOrigGatewayIface, fInstalledServerIP);
+	// Put back any other carrier default we had to take away while the
+	// tunnel owned the default route.
+	for (size_t i = 0; i < fRemovedDefaults.size(); i++) {
+		const TunDevice::DefaultRoute& route = fRemovedDefaults[i];
+		if (route.gateway.Length() == 0)
+			continue;
+		const char* const restore[] = {
+			"route", "add", route.iface.String(), "inet", "0.0.0.0",
+			"gw", route.gateway.String(), "netmask", "0.0.0.0", NULL
+		};
+		TunDevice::RunRoute(restore);
+	}
+	fRemovedDefaults.clear();
 	fRoutesInstalled = false;
 	_RemoveSessionFile();
 	fInstalledServerIP = "";

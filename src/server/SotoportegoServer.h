@@ -135,6 +135,13 @@ private:
 	// Last broadcast state we observed, so we know which transitions just
 	// happened and only fire notifications once per state change.
 			VPNState				fLastState;
+	// True after a live session dropped (Connected -> Reconnecting or back
+	// into the handshake) and until it is live again or ends, so the next
+	// Connected is announced as a reconnect rather than a fresh connect.
+			bool					fSessionDropped;
+	// The last Connected was a reconnect; read by the country-lookup
+	// follow-up notification.
+			bool					fAnnounceReconnect;
 	// Last successful connection summary, kept so the
 	// geo-lookup result can rebuild the same notification text plus the
 	// country tag.

@@ -87,6 +87,8 @@ SotoportegoServer::SotoportegoServer()
 	fTailscale(NULL),
 	fProfiles(),
 	fLastState(VPN_STATE_DISCONNECTED),
+	fSessionDropped(false),
+	fAnnounceReconnect(false),
 	fLastServerSummary(),
 	fConnectedHost(),
 	fHomeCountry(),
@@ -850,6 +852,19 @@ SotoportegoServer::_HandleStatusForNotification(BMessage* message)
 	if (newState == previous)
 		return;
 
+	// A live session just left Connected without the user asking: say so.
+	// The tunnel is no longer guaranteed to carry traffic, and staying
+	// silent here is what let a dropped session go unnoticed.
+	if (previous == VPN_STATE_CONNECTED
+			&& (newState == VPN_STATE_RECONNECTING
+				|| newState == VPN_STATE_CONNECTING
+				|| newState == VPN_STATE_AUTHENTICATING)) {
+		fSessionDropped = true;
+		_PostNotification("Sotoportego",
+			"VPN connection lost. Reconnecting...",
+			B_IMPORTANT_NOTIFICATION);
+	}
+
 	switch (newState) {
 		case VPN_STATE_CONNECTED:
 		{
@@ -865,7 +880,13 @@ SotoportegoServer::_HandleStatusForNotification(BMessage* message)
 			fLastServerSummary = remote != NULL && *remote != '\0'
 				? remote : "VPN";
 
-			BString content("Connected to ");
+			// Remember the verb: the country lookup re-posts this same
+			// notification a moment later and must keep saying
+			// "Reconnected", or a drop looks just like a manual connect.
+			fAnnounceReconnect = fSessionDropped;
+			fSessionDropped = false;
+			BString content(fAnnounceReconnect
+				? "Reconnected to " : "Connected to ");
 			content << fLastServerSummary;
 			_PostNotification("Sotoportego", content.String(),
 				B_INFORMATION_NOTIFICATION);
@@ -879,6 +900,7 @@ SotoportegoServer::_HandleStatusForNotification(BMessage* message)
 
 		case VPN_STATE_DISCONNECTED:
 		{
+			fSessionDropped = false;
 			// Only surface a notification when we just came back from an
 			// active session; ignore the noop "still disconnected" cases.
 			if (previous != VPN_STATE_CONNECTED
@@ -899,6 +921,7 @@ SotoportegoServer::_HandleStatusForNotification(BMessage* message)
 
 		case VPN_STATE_ERROR:
 		{
+			fSessionDropped = false;
 			const char* detail = NULL;
 			if (message->FindString(kFieldDetail, &detail) != B_OK)
 				detail = NULL;
@@ -1071,7 +1094,7 @@ SotoportegoServer::_HandleCountryResult(BMessage* message)
 	// Server on the first line, country alone on the second -- the
 	// context makes the label redundant and the country is the part
 	// the eye lands on.
-	BString content("Connected to ");
+	BString content(fAnnounceReconnect ? "Reconnected to " : "Connected to ");
 	if (fLastServerSummary.Length() > 0)
 		content << fLastServerSummary;
 	else

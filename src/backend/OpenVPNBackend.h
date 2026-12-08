@@ -12,7 +12,10 @@
 #include <OS.h>
 #include <String.h>
 
+#include <vector>
+
 #include "OpenVPNManagement.h"
+#include "TunDevice.h"
 #include "VPNBackend.h"
 
 class BPath;
@@ -59,7 +62,7 @@ public:
 private:
 	// --- session file for crash recovery -------------------------------
 	// Path: $B_USER_SETTINGS_DIRECTORY/Sotoportego/session
-	// Written from _InstallRoutes(); removed from _RemoveRoutes(). The
+	// Written from _EnsureRoutes(); removed from _RemoveRoutes(). The
 	// flattened BMessage carries everything _ApplyRestore needs to undo
 	// the install, plus the openvpn pid so RecoverIfCrashed() can tell
 	// whether the previous run is really dead.
@@ -113,11 +116,44 @@ private:
 	// every route it adds, so the pushed default route ends up on the
 	// wifi interface and packets disappear. We pass --route-noexec and
 	// install the right routes ourselves once the tunnel is up.
-			void				_InstallRoutes(const BString& vpnServerIP);
+	//
+	// _EnsureRoutes is idempotent and driven by the live routing table: it
+	// (re)pins the VPN server to the carrier, removes every carrier default
+	// route, and points the default at the current tunnel peer. It runs on
+	// the first CONNECTED, on every CONNECTED after a soft restart, and from
+	// the route watchdog. Returns true only when the table afterwards shows
+	// the default on the tunnel and nowhere else -- CONNECTED is never
+	// reported to clients before that, so traffic can't silently bypass the
+	// tunnel while the UI says "Connected".
+			bool				_EnsureRoutes(const BString& vpnServerIP);
 			void				_RemoveRoutes();
-	// Update only the default-route target when openvpn soft-restarts
-	// the tunnel and the server hands out a new in-tunnel peer.
-			void				_RefreshTunRoute();
+	// True when the default route is on fTunInterface and no other
+	// interface holds one. `known` is set false when the table could not
+	// be read at all (then the answer is meaningless).
+			bool				_RoutesLookRight(bool* known = NULL) const;
+	// True when the VPN server's /32 pin is known to be missing from the
+	// table (false when it is there or the table can't tell).
+			bool				_PinMissing();
+			void				_RememberRemovedDefault(
+									const TunDevice::DefaultRoute& route,
+									const BString& origGateway,
+									const BString& origGatewayIface);
+
+	// CONNECTED arrived but the routes could not be put in place yet (most
+	// often: the PUSH_REPLY log line with the tunnel peer has not been read
+	// off the stderr pipe yet). Retry on a short timer before reporting
+	// CONNECTED; give up with ERROR after a few seconds.
+			bool				_ConfigureTunAddress();
+			void				_StartRouteRetry(const BString& vpnServerIP,
+									const char* detail);
+			void				_StopRouteRetry();
+			void				_HandleRouteRetry();
+			void				_ReportConnected();
+	// While CONNECTED, re-check the routing table periodically and repair
+	// it if the tunnel no longer owns the default route.
+			void				_StartRouteWatch();
+			void				_StopRouteWatch();
+			void				_HandleRouteWatch();
 
 			void				_SetState(VPNState state,
 									const char* detail = NULL);
@@ -133,7 +169,7 @@ private:
 		// _Cleanup() on the looper; read by the reader thread when it answers
 		// a >PASSWORD prompt.
 			BLocker				fCredentialsLock;
-	// Values harvested from openvpn's log stream and used by _InstallRoutes.
+	// Values harvested from openvpn's log stream and used by _EnsureRoutes.
 	// `fOrigGatewayIface` is the path the kernel's route command wants
 	// (e.g. "/dev/net/iprowifi4965/0"); `fTunPeer` is the in-tunnel peer
 	// IP that the pushed default route should target.
@@ -149,7 +185,7 @@ private:
 	// Distinct from fTunPeer, which always reflects the latest
 	// PUSH_REPLY: when openvpn soft-restarts the server hands out a new
 	// peer, fTunPeer updates immediately but the kernel route still
-	// targets the old one until _RefreshTunRoute swaps them.
+	// targets the old one until _EnsureRoutes swaps them.
 			BString				fInstalledTunPeer;
 			bool				fRoutesInstalled;
 	// Which Haiku tunnel slot we ended up using this session: e.g. "tun/0"
@@ -186,6 +222,25 @@ private:
 	// other local process that races us to the port gets disconnected.
 			BString				fMgmtPassword;
 			BString				fMgmtPasswordFile;
+
+	// Route retry (pending CONNECTED) and watchdog (live CONNECTED). Both
+	// runners are owned by the looper thread; NULL when inactive.
+			BMessageRunner*		fRouteRetry;
+			int					fRouteRetryAttempt;
+			BString				fPendingServerIP;
+			BString				fPendingDetail;
+			BMessageRunner*		fRouteWatch;
+	// The tunnel address still has to be assigned (the tunnel peer was not
+	// known yet when CONNECTED arrived); the route retry picks it up.
+			bool				fTunAddressPending;
+	// Set once `route add` refuses a pin the table seemed to lack: this
+	// Haiku's `route` output is then not parseable for host routes, so the
+	// pin is no longer checked (but still installed as before).
+			bool				fPinCheckUnreliable;
+	// Carrier default routes we removed other than the one openvpn reported
+	// (a second interface, a gateway that changed on a DHCP renew), so
+	// _RemoveRoutes can put them back when the session ends.
+			std::vector<TunDevice::DefaultRoute> fRemovedDefaults;
 };
 
 
