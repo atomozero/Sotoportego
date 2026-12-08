@@ -18,7 +18,17 @@ VERSION=0.2.3-1
 # ...) instead of hard-coding it, so the same script produces a correct package
 # whether run on a 64-bit or a 32-bit (secondary-gcc) Haiku.
 ARCH=$(getarch)
-OUT="$ROOT/dist/sotoportego-$VERSION-$ARCH.hpkg"
+# On the 32-bit hybrid, modern C++ apps are built for the secondary "x86"
+# architecture (under `setarch x86`) but ship in an x86_gcc2 package that
+# depends on the _x86 libraries -- an "x86" package isn't installable there.
+# (A pure, non-hybrid x86 image has x86 as its primary and needs none of
+# this.)
+PRIMARY_ARCH=$(getarch -p 2>/dev/null || echo "$ARCH")
+HYBRID_X86=no
+[ "$ARCH" = x86 ] && [ "$PRIMARY_ARCH" = x86_gcc2 ] && HYBRID_X86=yes
+PKG_ARCH=$ARCH
+[ "$HYBRID_X86" = yes ] && PKG_ARCH=x86_gcc2
+OUT="$ROOT/dist/sotoportego-$VERSION-$PKG_ARCH.hpkg"
 
 # Build everything first.
 make
@@ -54,7 +64,13 @@ cp "$SERVER" "$STAGE/apps/Sotoportego/sotoportego_server"
 cp "$CLI"    "$STAGE/apps/Sotoportego/sotoportego_cli"
 # The checked-in PackageInfo carries an @ARCH@ placeholder so it stays
 # arch-agnostic; fill it in with the arch we actually built for.
-sed "s/@ARCH@/$ARCH/" packaging/sotoportego.PackageInfo > "$STAGE/.PackageInfo"
+sed "s/@ARCH@/$PKG_ARCH/" packaging/sotoportego.PackageInfo > "$STAGE/.PackageInfo"
+if [ "$HYBRID_X86" = yes ]; then
+	sed -i \
+		-e 's/^\(\s*\)lib:libcrypto\(\s\)/\1lib:libcrypto_x86\2/' \
+		-e 's/^\(\s*\)haiku >= \(.*\)$/\1haiku >= \2\n\1haiku_x86\n\1gcc_x86_syslibs/' \
+		"$STAGE/.PackageInfo"
+fi
 
 mkdir -p "$ROOT/dist"
 rm -f "$OUT"

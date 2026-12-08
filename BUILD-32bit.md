@@ -75,12 +75,15 @@ setarch x86 make clean
 setarch x86 ./scripts/make-hpkg.sh
 ```
 
-The script detects the architecture from the shell (`x86` under `setarch`), so
-it writes `dist/sotoportego-<version>-x86.hpkg` with the right architecture set.
-Install it with:
+The script detects the architecture from the shell (`x86` under `setarch`). On
+the usual hybrid image it writes `dist/sotoportego-<version>-x86_gcc2.hpkg`:
+the binaries are x86, but the package is marked `x86_gcc2` and depends on the
+`_x86` libraries (`haiku_x86`, `gcc_x86_syslibs`, `openssl3_x86`), which is
+what the hybrid's package manager expects. On a pure x86 image you get a plain
+`…-x86.hpkg`. Install it with:
 
 ```
-pkgman install dist/sotoportego-*-x86.hpkg
+pkgman install dist/sotoportego-*.hpkg
 ```
 
 …or drop the `.hpkg` into `~/config/packages/`.
@@ -103,6 +106,9 @@ It starts the background daemon automatically.
   Re-run with `setarch x86` in front.
 * **Linker error: `cannot find -lcrypto` / `-lssl`** → the OpenSSL 3 devel
   package for x86 is missing. Install it (see step 2).
-* **`make-hpkg.sh` produced a `…-x86_gcc2.hpkg`** → you ran it without
-  `setarch x86`, so it picked up the primary architecture. Run
+* **`make-hpkg.sh` stops with `missing binary …objects.x86_gcc2-…`** → you
+  ran it without `setarch x86`, so it looked for gcc2 objects. Run
   `setarch x86 ./scripts/make-hpkg.sh`.
+* **`package … is not installable`** → the package was built by Sotoportego
+  0.2.3 or older, which marked a hybrid build as plain `x86` and asked for the
+  gcc2 libraries. Rebuild with 0.2.4 or later.
