@@ -599,8 +599,11 @@ VPNMapWindow::_UpdateBestButton()
 	const ServerPin* best = country.Length() > 0 ? _BestIn(country) : NULL;
 	BString label("Best in country");
 	if (best != NULL) {
+		// Long names ("Bolivia (Plurinational State of)") would widen the
+		// fixed-width side panel and with it the window: use the code.
 		label = "Best in ";
 		label << (best->countryLong.Length() > 0
+				&& best->countryLong.CountChars() <= 18
 			? best->countryLong : best->countryShort);
 	}
 	fBestButton->SetLabel(label.String());

@@ -464,10 +464,13 @@ MapView::ClearServers()
 void
 MapView::SetSelectedHost(const BString& host)
 {
+	// Clear the old pin before the scan: clearing it inside the loop missed
+	// it whenever the new host came first, leaving two pins highlighted.
+	if (fSelectedPin != NULL)
+		fSelectedPin->selected = false;
+	fSelectedPin = NULL;
 	for (int32 i = 0; i < fPins.CountItems(); i++) {
 		ServerPin* pin = fPins.ItemAt(i);
-		if (fSelectedPin == pin)
-			pin->selected = false;
 		if (pin->host == host) {
 			pin->selected = true;
 			fSelectedPin = pin;
