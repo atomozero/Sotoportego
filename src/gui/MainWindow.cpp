@@ -11,7 +11,10 @@
 #include <Application.h>
 #include <Box.h>
 #include <Button.h>
+#include <Directory.h>
 #include <Entry.h>
+#include <File.h>
+#include <FindDirectory.h>
 #include <FilePanel.h>
 #include <Font.h>
 #include <MessageRunner.h>
@@ -65,6 +68,12 @@ static const uint32 kMsgInstallDeskbar		= 'gDIn';
 static const uint32 kMsgRemoveDeskbar		= 'gDRm';
 static const uint32 kMsgBrowseOnMap			= 'gMap';
 static const uint32 kMsgUptimeTick			= 'gUpT';
+static const uint32 kMsgToggleAutoConnect	= 'gAuC';
+static const uint32 kMsgToggleLaunchAtLogin	= 'gLaL';
+
+static const char* const kGuiSettingsFile	= "gui.settings";
+static const char* const kFieldAutoConnect	= "autoconnect_profile";
+static const char* const kLaunchLinkName	= "Sotoportego";
 static const uint32 kMsgAddTailscale		= 'gTsA';	// open the Tailscale dialog
 static const uint32 kMsgTailscaleOK			= 'gTsO';	// dialog -> create profile
 static const uint32 kMsgTailscaleSignup		= 'gTsS';	// open the account signup page
@@ -145,8 +154,16 @@ MainWindow::MainWindow()
 	fCountry(),
 	fLastConnectProfile(),
 	fLastUsedStoredCredentials(false),
-	fHasConnectedProfile(false)
+	fHasConnectedProfile(false),
+	fAutoConnectProfile(),
+	fAutoConnectPending(false),
+	fGotProfiles(false),
+	fGotStatus(false),
+	fAutoConnectItem(NULL),
+	fLaunchAtLoginItem(NULL)
 {
+	_LoadSettings();
+	fAutoConnectPending = fAutoConnectProfile.Length() > 0;
 	_BuildLayout();
 	_UpdateForState(VPN_STATE_DISCONNECTED, NULL);
 	_RefreshDetails();
@@ -181,6 +198,13 @@ MainWindow::_BuildLayout()
 	connectionMenu->AddSeparatorItem();
 	connectionMenu->AddItem(new BMenuItem("Forget saved password",
 		new BMessage(kMsgForgetPassword)));
+	connectionMenu->AddSeparatorItem();
+	fAutoConnectItem = new BMenuItem("Connect automatically on launch",
+		new BMessage(kMsgToggleAutoConnect));
+	connectionMenu->AddItem(fAutoConnectItem);
+	fLaunchAtLoginItem = new BMenuItem("Start Sotoportego at login",
+		new BMessage(kMsgToggleLaunchAtLogin));
+	connectionMenu->AddItem(fLaunchAtLoginItem);
 	menuBar->AddItem(connectionMenu);
 
 	BMenu* tailscaleMenu = new BMenu("Tailscale");
@@ -454,6 +478,13 @@ MainWindow::MessageReceived(BMessage* message)
 		case kMsgRemoveProfile:
 			_DeleteSelectedProfile();
 			break;
+		case kMsgToggleAutoConnect:
+			_ToggleAutoConnect();
+			break;
+		case kMsgToggleLaunchAtLogin:
+			_ToggleLaunchAtLogin();
+			break;
+
 		case kMsgForgetPassword:
 			_ForgetSelectedPassword();
 			break;
@@ -571,6 +602,8 @@ MainWindow::MessageReceived(BMessage* message)
 
 		case kMsgListProfiles:
 			_ApplyProfileList(message);
+			fGotProfiles = true;
+			_MaybeAutoConnect();
 			break;
 
 		case B_ABOUT_REQUESTED:
@@ -634,6 +667,8 @@ MainWindow::MessageReceived(BMessage* message)
 			_ApplyStats(message);
 			_UpdatePeers(message);
 			_RefreshDetails();
+			fGotStatus = true;
+			_MaybeAutoConnect();
 			break;
 		}
 
@@ -1588,4 +1623,206 @@ MainWindow::_FormatBytes(int64 bytes)
 		snprintf(buffer, sizeof(buffer), "%.1f %s", value, units[unit]);
 
 	return BString(buffer);
+}
+
+
+void
+MainWindow::MenusBeginning()
+{
+	// Reflect the current selection: the auto-connect check mark means "the
+	// selected profile is the one connected on launch".
+	const VPNProfile* selected = _SelectedProfile();
+	if (fAutoConnectItem != NULL) {
+		fAutoConnectItem->SetEnabled(selected != NULL);
+		fAutoConnectItem->SetMarked(selected != NULL
+			&& selected->fName == fAutoConnectProfile);
+	}
+	if (fLaunchAtLoginItem != NULL)
+		fLaunchAtLoginItem->SetMarked(_LaunchesAtLogin());
+	BWindow::MenusBeginning();
+}
+
+
+static status_t
+gui_settings_path(BPath* path, bool createDir)
+{
+	status_t result = find_directory(B_USER_SETTINGS_DIRECTORY, path);
+	if (result != B_OK)
+		return result;
+	result = path->Append("Sotoportego");
+	if (result != B_OK)
+		return result;
+	if (createDir) {
+		result = create_directory(path->Path(), 0755);
+		if (result != B_OK)
+			return result;
+	}
+	return path->Append(kGuiSettingsFile);
+}
+
+
+void
+MainWindow::_LoadSettings()
+{
+	BPath path;
+	if (gui_settings_path(&path, false) != B_OK)
+		return;
+	BFile file(path.Path(), B_READ_ONLY);
+	if (file.InitCheck() != B_OK)
+		return;
+	BMessage settings;
+	if (settings.Unflatten(&file) != B_OK)
+		return;
+	const char* name = NULL;
+	if (settings.FindString(kFieldAutoConnect, &name) == B_OK && name != NULL)
+		fAutoConnectProfile = name;
+}
+
+
+void
+MainWindow::_SaveSettings() const
+{
+	BPath path;
+	if (gui_settings_path(&path, true) != B_OK)
+		return;
+	BMessage settings;
+	if (fAutoConnectProfile.Length() > 0)
+		settings.AddString(kFieldAutoConnect, fAutoConnectProfile.String());
+	BFile file(path.Path(), B_WRITE_ONLY | B_CREATE_FILE | B_ERASE_FILE);
+	if (file.InitCheck() != B_OK)
+		return;
+	settings.Flatten(&file);
+}
+
+
+void
+MainWindow::_ToggleAutoConnect()
+{
+	const VPNProfile* selected = _SelectedProfile();
+	if (selected == NULL)
+		return;
+
+	BString line;
+	if (selected->fName == fAutoConnectProfile) {
+		fAutoConnectProfile = "";
+		line << "Auto-connect on launch turned off";
+	} else {
+		// Only one profile can be the launch target; picking another one
+		// replaces the previous choice.
+		fAutoConnectProfile = selected->fName;
+		line << "Will connect to " << selected->fName << " on launch";
+	}
+	_SaveSettings();
+	_AppendEvent(line.String());
+}
+
+
+void
+MainWindow::_MaybeAutoConnect()
+{
+	// Wait until we know both which profiles exist and whether the daemon
+	// already has a session (the window may be reopened while connected).
+	if (!fAutoConnectPending || !fGotProfiles || !fGotStatus)
+		return;
+	fAutoConnectPending = false;
+
+	if (fState != VPN_STATE_DISCONNECTED && fState != VPN_STATE_ERROR)
+		return;
+
+	bool found = false;
+	for (size_t i = 0; i < fProfiles.size(); i++) {
+		if (fProfiles[i].fName == fAutoConnectProfile) {
+			found = true;
+			break;
+		}
+	}
+	if (!found) {
+		BString line;
+		line << "Auto-connect: profile \"" << fAutoConnectProfile
+			<< "\" no longer exists";
+		_AppendEvent(line.String());
+		return;
+	}
+
+	// Select it, so the window shows what it is connecting to and the regular
+	// connect flow (stored password, credentials prompt, Tailscale key) runs
+	// exactly as if the user had pressed Connect.
+	fSelectedName = fAutoConnectProfile;
+	_RefreshProfileList();
+	_RefreshDetails();
+
+	BString line;
+	line << "Connecting automatically to " << fAutoConnectProfile;
+	_AppendEvent(line.String());
+	_BeginConnectFlow();
+}
+
+
+bool
+MainWindow::_LaunchAtLoginPath(BPath* path) const
+{
+	if (find_directory(B_USER_SETTINGS_DIRECTORY, path) != B_OK)
+		return false;
+	return path->Append("boot/launch") == B_OK;
+}
+
+
+bool
+MainWindow::_LaunchesAtLogin() const
+{
+	BPath path;
+	if (!_LaunchAtLoginPath(&path) || path.Append(kLaunchLinkName) != B_OK)
+		return false;
+	BEntry entry(path.Path());
+	return entry.Exists();
+}
+
+
+void
+MainWindow::_ToggleLaunchAtLogin()
+{
+	BPath dir;
+	if (!_LaunchAtLoginPath(&dir))
+		return;
+	BPath link(dir);
+	link.Append(kLaunchLinkName);
+
+	BEntry entry(link.Path());
+	if (entry.Exists()) {
+		// Only remove what we created: a symlink under our name.
+		if (!entry.IsSymLink()) {
+			BAlert* alert = new BAlert("launch", "~/config/settings/boot/"
+				"launch/Sotoportego is not a link created by Sotoportego; "
+				"leaving it alone.", "OK", NULL, NULL, B_WIDTH_AS_USUAL,
+				B_WARNING_ALERT);
+			alert->SetFlags(alert->Flags() | B_CLOSE_ON_ESCAPE);
+			alert->Go(NULL);
+			return;
+		}
+		if (entry.Remove() == B_OK)
+			_AppendEvent("Sotoportego will no longer start at login");
+		return;
+	}
+
+	app_info info;
+	BPath appPath;
+	if (be_app->GetAppInfo(&info) != B_OK
+			|| appPath.SetTo(&info.ref) != B_OK) {
+		return;
+	}
+	create_directory(dir.Path(), 0755);
+	BDirectory launchDir(dir.Path());
+	status_t result = launchDir.InitCheck();
+	if (result == B_OK)
+		result = launchDir.CreateSymLink(kLaunchLinkName, appPath.Path(), NULL);
+	if (result != B_OK) {
+		BString text("Could not add Sotoportego to the login items: ");
+		text << strerror(result);
+		BAlert* alert = new BAlert("launch", text.String(), "OK", NULL, NULL,
+			B_WIDTH_AS_USUAL, B_STOP_ALERT);
+		alert->SetFlags(alert->Flags() | B_CLOSE_ON_ESCAPE);
+		alert->Go(NULL);
+		return;
+	}
+	_AppendEvent("Sotoportego will start at login");
 }

@@ -49,6 +49,10 @@ If Sotoportego saves you time, consider supporting development:
 * **Auto-reconnect with backoff**, **desktop notifications** (with the apparent
   country once a through-tunnel geo-lookup returns), a **Deskbar replicant**,
   and a built-in **event log**.
+* **Auto-connect** — *Connection ▸ Connect automatically on launch* connects
+  the selected profile whenever Sotoportego opens; *Start Sotoportego at
+  login* adds it to `~/config/settings/boot/launch`. Together they bring the
+  VPN up at every login.
 * **CLI** — `sotoportego_cli` drives the daemon headlessly (see
   [CLI](#cli)).
 * **Keyboard shortcuts + scripting** — Command-key shortcuts for the common

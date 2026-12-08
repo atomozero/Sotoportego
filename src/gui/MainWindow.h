@@ -18,6 +18,8 @@
 class BButton;
 class BFilePanel;
 class BListView;
+class BMenuItem;
+class BPath;
 class BMessageRunner;
 class BStringView;
 class HeaderView;
@@ -45,6 +47,7 @@ public:
 	virtual						~MainWindow();
 
 	virtual	void				MessageReceived(BMessage* message);
+	virtual	void				MenusBeginning();
 
 private:
 			void				_BuildLayout();
@@ -101,6 +104,19 @@ private:
 	// wondering whether the click did anything.
 			void				_InstallDeskbarIcon();
 			void				_RemoveDeskbarIcon();
+
+	// Auto-connect on launch: one profile (by name) is connected as soon as
+	// the window has both the profile list and the daemon's status, unless a
+	// session is already live. Persisted in gui.settings.
+			void				_LoadSettings();
+			void				_SaveSettings() const;
+			void				_ToggleAutoConnect();
+			void				_MaybeAutoConnect();
+	// "Start at login": a link to the app in ~/config/settings/boot/launch,
+	// which Haiku's UserBootscript opens at every login.
+			bool				_LaunchAtLoginPath(BPath* path) const;
+			bool				_LaunchesAtLogin() const;
+			void				_ToggleLaunchAtLogin();
 
 	static	BString				_FormatBytes(int64 bytes);
 
@@ -163,6 +179,13 @@ private:
 		// the list selection. fHasConnectedProfile is false while idle.
 			VPNProfile				fConnectedProfile;
 			bool					fHasConnectedProfile;
+
+			BString					fAutoConnectProfile;
+			bool					fAutoConnectPending;
+			bool					fGotProfiles;
+			bool					fGotStatus;
+			BMenuItem*				fAutoConnectItem;
+			BMenuItem*				fLaunchAtLoginItem;
 };
 
 
