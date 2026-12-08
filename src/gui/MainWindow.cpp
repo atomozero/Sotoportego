@@ -19,8 +19,6 @@
 #include <Font.h>
 #include <MessageRunner.h>
 #include <GroupLayout.h>
-#include <Key.h>
-#include <KeyStore.h>
 #include <LayoutBuilder.h>
 #include <ListItem.h>
 #include <ListView.h>
@@ -38,6 +36,7 @@
 #include <View.h>
 
 #include "CredentialsWindow.h"
+#include "KeyringWorker.h"
 #include "DeskbarIcon.h"
 #include "HeaderView.h"
 #include "PeersWindow.h"
@@ -70,6 +69,8 @@ static const uint32 kMsgBrowseOnMap			= 'gMap';
 static const uint32 kMsgUptimeTick			= 'gUpT';
 static const uint32 kMsgToggleAutoConnect	= 'gAuC';
 static const uint32 kMsgToggleLaunchAtLogin	= 'gLaL';
+static const uint32 kMsgKeyringResult		= 'gKyR';	// KeyringWorker answer
+static const uint32 kMsgKeyringSlow		= 'gKyS';	// keyring still busy
 
 static const char* const kGuiSettingsFile	= "gui.settings";
 static const char* const kFieldAutoConnect	= "autoconnect_profile";
@@ -111,17 +112,6 @@ open_url(const char* url)
 }
 
 
-// BKeyStore helpers (defined at the bottom of the file).
-static bool		load_stored_credentials(const char* profileName,
-					BString& outUser, BString& outPass);
-static void		save_credentials(const char* profileName, const char* user,
-					const char* password);
-static void		forget_credentials(const char* profileName);
-// Tailscale pre-auth key, stored as its own keystore entry (namespaced so it
-// never collides with a profile's OpenVPN password).
-static bool		load_authkey(const char* profileName, BString& outKey);
-static void		save_authkey(const char* profileName, const char* authKey);
-static void		forget_authkey(const char* profileName);
 
 
 MainWindow::MainWindow()
@@ -160,8 +150,15 @@ MainWindow::MainWindow()
 	fGotProfiles(false),
 	fGotStatus(false),
 	fAutoConnectItem(NULL),
-	fLaunchAtLoginItem(NULL)
+	fLaunchAtLoginItem(NULL),
+	fKeyring(),
+	fKeyringPending(false),
+	fKeyringProfile(),
+	fKeyringSlowRunner(NULL)
 {
+	KeyringWorker* keyring = new KeyringWorker();
+	keyring->Run();
+	fKeyring = BMessenger(keyring);
 	_LoadSettings();
 	fAutoConnectPending = fAutoConnectProfile.Length() > 0;
 	_BuildLayout();
@@ -174,6 +171,10 @@ MainWindow::MainWindow()
 MainWindow::~MainWindow()
 {
 	_StopUptimeTimer();
+	delete fKeyringSlowRunner;
+	// Don't wait for the worker: it may be sitting on a keyring prompt.
+	// Posting the quit lets it go once that returns.
+	fKeyring.SendMessage(B_QUIT_REQUESTED);
 	delete fImportPanel;
 }
 
@@ -450,13 +451,30 @@ MainWindow::MessageReceived(BMessage* message)
 			if (remember && pass != NULL && *pass != '\0') {
 				const VPNProfile* sel = _SelectedProfile();
 				if (sel != NULL) {
-					save_credentials(sel->fName.String(),
-						user != NULL ? user : "", pass);
+					KeyringWorker::Save(fKeyring, sel->fName.String(),
+						KeyringWorker::kPassword, user != NULL ? user : "",
+						pass);
 				}
 			}
 			_SendConnectWith(user, pass);
 			break;
 		}
+		case kMsgKeyringResult:
+			_HandleKeyringResult(message);
+			break;
+		case kMsgKeyringSlow:
+			delete fKeyringSlowRunner;
+			fKeyringSlowRunner = NULL;
+			if (fKeyringPending) {
+				if (fHeader != NULL) {
+					fHeader->SetSubtitle(
+						"Waiting for keyring access" B_UTF8_ELLIPSIS);
+				}
+				_AppendEvent("Waiting for keyring access: answer Haiku's "
+					"keyring prompt to continue");
+			}
+			break;
+
 		case kMsgCredentialsCancel:
 			// User dismissed the dialog; nothing to do, the connect attempt
 			// was never sent.
@@ -748,31 +766,80 @@ MainWindow::_BeginConnectFlow()
 		return;
 	}
 
-	// Tailscale never uses a username/password: it authenticates through the
-	// browser (SSO) or an optional pre-auth key. Skip the credentials prompt
-	// entirely and connect straight away -- _SendConnectWith pulls the auth key
-	// from the keystore if one was set, otherwise the daemon opens the login
-	// URL.
-	if (selected->fBackendType == VPN_BACKEND_TAILSCALE) {
-		fLastUsedStoredCredentials = false;
-		_SendConnectWith(NULL, NULL);
+	// A keyring lookup for a previous click is still out (most likely Haiku
+	// is asking the user whether we may read the keyring): don't queue
+	// another one behind it.
+	if (fKeyringPending)
+		return;
+
+	// Look up the profile's saved secret off this thread -- the keystore can
+	// block on Haiku's keyring-access prompt -- and carry on in
+	// _HandleKeyringResult. Tailscale never uses a username/password: its
+	// only secret is the optional pre-auth key (without one the daemon opens
+	// the browser login).
+	fKeyringPending = true;
+	fKeyringProfile = selected->fName;
+	KeyringWorker::Load(fKeyring, selected->fName.String(),
+		selected->fBackendType == VPN_BACKEND_TAILSCALE
+			? KeyringWorker::kAuthKey : KeyringWorker::kPassword,
+		BMessenger(this), kMsgKeyringResult);
+
+	// Only say we're waiting if it takes long enough to notice, so the
+	// usual instant answer doesn't flash a message in the header.
+	delete fKeyringSlowRunner;
+	BMessage slow(kMsgKeyringSlow);
+	fKeyringSlowRunner = new BMessageRunner(BMessenger(this), &slow,
+		400000, 1);
+}
+
+
+void
+MainWindow::_HandleKeyringResult(BMessage* message)
+{
+	const char* profile = NULL;
+	if (!fKeyringPending || message->FindString("profile", &profile) != B_OK
+			|| fKeyringProfile != profile)
+		return;
+	fKeyringPending = false;
+	// The one-shot runner is already gone if it fired, that is if the header
+	// now says we're waiting: put the subtitle back in that case only.
+	bool showedWaiting = fKeyringSlowRunner == NULL;
+	delete fKeyringSlowRunner;
+	fKeyringSlowRunner = NULL;
+	if (showedWaiting)
+		_UpdateForState(fState, NULL);
+
+	// The user may have picked another profile, or a session may have
+	// started some other way (Deskbar, hey), while we waited.
+	const VPNProfile* selected = _SelectedProfile();
+	if (selected == NULL || selected->fName != profile
+			|| (fState != VPN_STATE_DISCONNECTED
+				&& fState != VPN_STATE_ERROR)) {
+		_AppendEvent("Connect cancelled: the selection or the session "
+			"changed while waiting for the keyring");
 		return;
 	}
 
-	// If the user previously asked us to remember this profile's password,
-	// skip the dialog and go straight to Connect. The keystore returns
-	// B_ERROR (and may prompt to unlock its keyring) on first access per
-	// session; either way an empty result drops through to the prompt.
-	BString storedUser;
-	BString storedPass;
-	if (load_stored_credentials(selected->fName.String(), storedUser,
-			storedPass)) {
-		fLastUsedStoredCredentials = true;
-		_SendConnectWith(storedUser.String(), storedPass.String());
+	bool found = false;
+	const char* user = "";
+	const char* secret = "";
+	message->FindBool("found", &found);
+	message->FindString("user", &user);
+	message->FindString("secret", &secret);
+
+	if (selected->fBackendType == VPN_BACKEND_TAILSCALE) {
+		fLastUsedStoredCredentials = false;
+		_SendConnectWith(NULL, NULL, found ? secret : NULL);
 		return;
 	}
-	// The dialog path will set fLastUsedStoredCredentials = false in
-	// _SendConnectWith via the kMsgCredentialsOK branch.
+
+	// The user previously asked us to remember this profile's password:
+	// skip the dialog and go straight to Connect.
+	if (found) {
+		fLastUsedStoredCredentials = true;
+		_SendConnectWith(user, secret);
+		return;
+	}
 	fLastUsedStoredCredentials = false;
 
 	// Always prompt otherwise -- we can't reliably know up-front whether
@@ -786,7 +853,8 @@ MainWindow::_BeginConnectFlow()
 
 
 void
-MainWindow::_SendConnectWith(const char* username, const char* password)
+MainWindow::_SendConnectWith(const char* username, const char* password,
+	const char* authKey)
 {
 	if (!fServer.IsValid())
 		return;
@@ -808,12 +876,9 @@ MainWindow::_SendConnectWith(const char* username, const char* password)
 		connect.AddString(kFieldUsername, username);
 	if (password != NULL && password[0] != '\0')
 		connect.AddString(kFieldPassword, password);
-	// For a Tailscale profile, pull the optional pre-auth key from the keystore
-	// and pass it transiently. Non-Tailscale profiles have no such entry, so
-	// this is a no-op for them.
-	BString authKey;
-	if (selected->fBackendType == VPN_BACKEND_TAILSCALE
-			&& load_authkey(selected->fName.String(), authKey))
+	// A Tailscale pre-auth key from the keystore travels with this one
+	// message only; it is never written to the on-disk profile.
+	if (authKey != NULL && *authKey != '\0')
 		connect.AddString(kFieldAuthKey, authKey);
 	fServer.SendMessage(&connect);
 }
@@ -904,7 +969,8 @@ MainWindow::_UpdateForState(VPNState state, const char* detail)
 					>= 0);
 			if (authFailed && fLastUsedStoredCredentials
 					&& fLastConnectProfile.Length() > 0) {
-				forget_credentials(fLastConnectProfile.String());
+				KeyringWorker::Forget(fKeyring, fLastConnectProfile.String(),
+					KeyringWorker::kPassword);
 				clearedStored = true;
 			}
 			fLastUsedStoredCredentials = false;
@@ -1299,9 +1365,9 @@ MainWindow::_CreateTailscaleProfile(const char* name, const char* controlURL,
 	// user replaces a profile) and leaves the browser-SSO path in place.
 	bool hasKey = authKey != NULL && *authKey != '\0';
 	if (hasKey)
-		save_authkey(name, authKey);
+		KeyringWorker::Save(fKeyring, name, KeyringWorker::kAuthKey, "", authKey);
 	else
-		forget_authkey(name);
+		KeyringWorker::Forget(fKeyring, name, KeyringWorker::kAuthKey);
 
 	// Optimistically select the new profile once the server echoes the list.
 	fSelectedName = profile.fName;
@@ -1345,8 +1411,10 @@ MainWindow::_DeleteSelectedProfile()
 	// Drop any stored password for this profile too: leaving a stale key
 	// behind would resurface on a re-import with the same name. Same for a
 	// Tailscale pre-auth key.
-	forget_credentials(selected->fName.String());
-	forget_authkey(selected->fName.String());
+	KeyringWorker::Forget(fKeyring, selected->fName.String(),
+		KeyringWorker::kPassword);
+	KeyringWorker::Forget(fKeyring, selected->fName.String(),
+		KeyringWorker::kAuthKey);
 
 	fSelectedName = "";
 }
@@ -1377,122 +1445,13 @@ MainWindow::_ForgetSelectedPassword()
 	if (confirm->Go() != 1)
 		return;
 
-	forget_credentials(selected->fName.String());
+	KeyringWorker::Forget(fKeyring, selected->fName.String(),
+		KeyringWorker::kPassword);
 
 	BAlert* done = new BAlert("forgotten",
 		"Done. The saved password (if any) has been cleared.", "OK");
 	done->SetFlags(done->Flags() | B_CLOSE_ON_ESCAPE);
 	done->Go();
-}
-
-
-// --- BKeyStore helpers ----------------------------------------------------
-//
-// We store one BPasswordKey per profile, keyed by profile name. The username
-// rides on the SecondaryIdentifier slot, the password is the key's payload.
-// Purpose is B_KEY_PURPOSE_NETWORK so the keystore browser groups them with
-// other network credentials.
-
-static bool
-load_stored_credentials(const char* profileName, BString& outUser,
-	BString& outPass)
-{
-	if (profileName == NULL || *profileName == '\0')
-		return false;
-	BKeyStore keystore;
-	BPasswordKey key;
-	if (keystore.GetKey(B_KEY_TYPE_PASSWORD, profileName, key) != B_OK)
-		return false;
-	outUser = key.SecondaryIdentifier();
-	outPass = key.Password();
-	return outPass.Length() > 0;
-}
-
-
-static void
-save_credentials(const char* profileName, const char* user,
-	const char* password)
-{
-	if (profileName == NULL || *profileName == '\0' || password == NULL)
-		return;
-	BKeyStore keystore;
-	// AddKey refuses to overwrite, so drop any prior secret for this
-	// profile before saving the new one.
-	BPasswordKey existing;
-	if (keystore.GetKey(B_KEY_TYPE_PASSWORD, profileName, existing) == B_OK)
-		keystore.RemoveKey(existing);
-	BPasswordKey key(password, B_KEY_PURPOSE_NETWORK, profileName,
-		user != NULL ? user : "");
-	keystore.AddKey(key);
-}
-
-
-static void
-forget_credentials(const char* profileName)
-{
-	if (profileName == NULL || *profileName == '\0')
-		return;
-	BKeyStore keystore;
-	BPasswordKey existing;
-	if (keystore.GetKey(B_KEY_TYPE_PASSWORD, profileName, existing) == B_OK)
-		keystore.RemoveKey(existing);
-}
-
-
-// The Tailscale pre-auth key gets its own keystore entry under a distinct
-// identifier ("tsauth:<profile>") so it never clashes with the OpenVPN password
-// stored under the bare profile name.
-static BString
-_authKeyId(const char* profileName)
-{
-	BString id("tsauth:");
-	id << profileName;
-	return id;
-}
-
-
-static bool
-load_authkey(const char* profileName, BString& outKey)
-{
-	if (profileName == NULL || *profileName == '\0')
-		return false;
-	BKeyStore keystore;
-	BPasswordKey key;
-	if (keystore.GetKey(B_KEY_TYPE_PASSWORD, _authKeyId(profileName).String(),
-			key) != B_OK)
-		return false;
-	outKey = key.Password();
-	return outKey.Length() > 0;
-}
-
-
-static void
-save_authkey(const char* profileName, const char* authKey)
-{
-	if (profileName == NULL || *profileName == '\0' || authKey == NULL
-			|| *authKey == '\0')
-		return;
-	BKeyStore keystore;
-	BString id = _authKeyId(profileName);
-	// AddKey refuses to overwrite, so clear any prior key first.
-	BPasswordKey existing;
-	if (keystore.GetKey(B_KEY_TYPE_PASSWORD, id.String(), existing) == B_OK)
-		keystore.RemoveKey(existing);
-	BPasswordKey key(authKey, B_KEY_PURPOSE_NETWORK, id.String());
-	keystore.AddKey(key);
-}
-
-
-static void
-forget_authkey(const char* profileName)
-{
-	if (profileName == NULL || *profileName == '\0')
-		return;
-	BKeyStore keystore;
-	BPasswordKey existing;
-	if (keystore.GetKey(B_KEY_TYPE_PASSWORD, _authKeyId(profileName).String(),
-			existing) == B_OK)
-		keystore.RemoveKey(existing);
 }
 
 

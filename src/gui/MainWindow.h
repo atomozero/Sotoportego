@@ -90,8 +90,10 @@ private:
 	// Connect flow: prompt for credentials if the profile needs them, then
 	// dispatch Connect with whatever the user provided.
 			void				_BeginConnectFlow();
+			void				_HandleKeyringResult(BMessage* message);
 			void				_SendConnectWith(const char* username,
-									const char* password);
+									const char* password,
+									const char* authKey = NULL);
 
 	// "Forget saved password" affordance and its automatic counterpart:
 	// when an in-flight Connect with stored credentials lands in ERROR
@@ -186,6 +188,15 @@ private:
 			bool					fGotStatus;
 			BMenuItem*				fAutoConnectItem;
 			BMenuItem*				fLaunchAtLoginItem;
+
+	// All keystore access goes through a KeyringWorker looper, because
+	// Haiku's keyring-access prompt can keep a BKeyStore call waiting for
+	// as long as the user takes to answer it. fKeyringPending is set while
+	// a connect waits for the saved secret of fKeyringProfile.
+			BMessenger				fKeyring;
+			bool					fKeyringPending;
+			BString					fKeyringProfile;
+			BMessageRunner*			fKeyringSlowRunner;
 };
 
 

@@ -25,6 +25,7 @@ SRCS = \
 	AboutWindow.cpp \
 	ClickableStringView.cpp \
 	CredentialsWindow.cpp \
+	KeyringWorker.cpp \
 	TailscaleWindow.cpp \
 	PeersWindow.cpp \
 	TopologyView.cpp \
