@@ -162,6 +162,15 @@ for b in Sotoportego sotoportego_server sotoportego_cli; do
 	"$TOOLS/resattr/resattr" -o "$STAGE/apps/Sotoportego/$b" "$OBJ/$r.rsrc"
 done
 
+# Deskbar's Applications menu lists the links packages put in
+# data/deskbar/menu/Applications; without one the app is installed but
+# missing from the menu.
+mkdir -p "$STAGE/data/deskbar/menu/Applications"
+chmod 755 "$STAGE/data" "$STAGE/data/deskbar" "$STAGE/data/deskbar/menu" \
+	"$STAGE/data/deskbar/menu/Applications"
+ln -s ../../../../apps/Sotoportego/Sotoportego \
+	"$STAGE/data/deskbar/menu/Applications/Sotoportego"
+
 sed "s/@ARCH@/$PKG_ARCH/" packaging/sotoportego.PackageInfo > "$STAGE/.PackageInfo"
 if [ "$ARCH" = x86 ]; then
 	# On the hybrid, the libraries our x86 binaries load are the secondary

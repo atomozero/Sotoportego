@@ -12,7 +12,7 @@ set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 
-VERSION=0.2.6-1
+VERSION=0.2.6-2
 
 # Derive the build architecture from the machine we're building on (x86_64, x86,
 # ...) instead of hard-coding it, so the same script produces a correct package
@@ -64,6 +64,13 @@ cp "$SERVER" "$STAGE/apps/Sotoportego/sotoportego_server"
 cp "$CLI"    "$STAGE/apps/Sotoportego/sotoportego_cli"
 # The checked-in PackageInfo carries an @ARCH@ placeholder so it stays
 # arch-agnostic; fill it in with the arch we actually built for.
+# Deskbar's Applications menu lists the links packages put in
+# data/deskbar/menu/Applications; without one the app is installed but
+# missing from the menu.
+mkdir -p "$STAGE/data/deskbar/menu/Applications"
+ln -s ../../../../apps/Sotoportego/Sotoportego \
+	"$STAGE/data/deskbar/menu/Applications/Sotoportego"
+
 sed "s/@ARCH@/$PKG_ARCH/" packaging/sotoportego.PackageInfo > "$STAGE/.PackageInfo"
 if [ "$HYBRID_X86" = yes ]; then
 	sed -i \
