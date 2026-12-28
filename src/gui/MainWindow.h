@@ -114,6 +114,7 @@ private:
 			void				_SaveSettings() const;
 			void				_ToggleAutoConnect();
 			void				_MaybeAutoConnect();
+			void				_StopAutoConnect();
 	// "Start at login": a link to the app in ~/config/settings/boot/launch,
 	// which Haiku's UserBootscript opens at every login.
 			bool				_LaunchAtLoginPath(BPath* path) const;
@@ -184,6 +185,7 @@ private:
 
 			BString					fAutoConnectProfile;
 			bool					fAutoConnectPending;
+			BMessageRunner*			fAutoConnectTimer;	// waits for a network
 			bool					fGotProfiles;
 			bool					fGotStatus;
 			BMenuItem*				fAutoConnectItem;

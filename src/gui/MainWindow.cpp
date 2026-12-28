@@ -4,6 +4,8 @@
  */
 #include "MainWindow.h"
 
+#include "RouteTable.h"
+
 #include <stdio.h>
 #include <time.h>
 
@@ -68,6 +70,7 @@ static const uint32 kMsgRemoveDeskbar		= 'gDRm';
 static const uint32 kMsgBrowseOnMap			= 'gMap';
 static const uint32 kMsgUptimeTick			= 'gUpT';
 static const uint32 kMsgToggleAutoConnect	= 'gAuC';
+static const uint32 kMsgAutoConnectTick		= 'gAuT';
 static const uint32 kMsgToggleLaunchAtLogin	= 'gLaL';
 static const uint32 kMsgKeyringResult		= 'gKyR';	// KeyringWorker answer
 static const uint32 kMsgKeyringSlow		= 'gKyS';	// keyring still busy
@@ -147,6 +150,7 @@ MainWindow::MainWindow()
 	fHasConnectedProfile(false),
 	fAutoConnectProfile(),
 	fAutoConnectPending(false),
+	fAutoConnectTimer(NULL),
 	fGotProfiles(false),
 	fGotStatus(false),
 	fAutoConnectItem(NULL),
@@ -170,6 +174,7 @@ MainWindow::MainWindow()
 
 MainWindow::~MainWindow()
 {
+	delete fAutoConnectTimer;
 	_StopUptimeTimer();
 	delete fKeyringSlowRunner;
 	// Don't wait for the worker: it may be sitting on a keyring prompt.
@@ -692,6 +697,10 @@ MainWindow::MessageReceived(BMessage* message)
 
 		case kMsgStatsUpdate:
 			_ApplyStats(message);
+			break;
+
+		case kMsgAutoConnectTick:
+			_MaybeAutoConnect();
 			break;
 
 		case kMsgUptimeTick:
@@ -1683,10 +1692,25 @@ MainWindow::_MaybeAutoConnect()
 	// already has a session (the window may be reopened while connected).
 	if (!fAutoConnectPending || !fGotProfiles || !fGotStatus)
 		return;
-	fAutoConnectPending = false;
-
-	if (fState != VPN_STATE_DISCONNECTED && fState != VPN_STATE_ERROR)
+	if (fState != VPN_STATE_DISCONNECTED && fState != VPN_STATE_ERROR) {
+		_StopAutoConnect();
 		return;
+	}
+
+	// At login the network often isn't there yet, and a laptop may get one
+	// much later.
+	if (!RouteTable::HasDefault()) {
+		if (fAutoConnectTimer == NULL) {
+			BMessage tick(kMsgAutoConnectTick);
+			fAutoConnectTimer = new BMessageRunner(BMessenger(this), &tick,
+				2000000);
+			if (fHeader != NULL)
+				fHeader->SetSubtitle("Waiting for the network" B_UTF8_ELLIPSIS);
+			_AppendEvent("Waiting for the network to connect automatically");
+		}
+		return;
+	}
+	_StopAutoConnect();
 
 	bool found = false;
 	for (size_t i = 0; i < fProfiles.size(); i++) {
@@ -1714,6 +1738,15 @@ MainWindow::_MaybeAutoConnect()
 	line << "Connecting automatically to " << fAutoConnectProfile;
 	_AppendEvent(line.String());
 	_BeginConnectFlow();
+}
+
+
+void
+MainWindow::_StopAutoConnect()
+{
+	fAutoConnectPending = false;
+	delete fAutoConnectTimer;
+	fAutoConnectTimer = NULL;
 }
 
 

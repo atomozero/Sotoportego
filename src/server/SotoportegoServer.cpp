@@ -112,6 +112,7 @@ SotoportegoServer::SotoportegoServer()
 	fReconnectArmed(false),
 	fReconnectAttempt(0),
 	fReconnectSecondsLeft(0),
+	fReconnectWaitsForNetwork(false),
 	fReconnectTimer(NULL)
 {
 	fProfiles.Load();
@@ -836,7 +837,15 @@ SotoportegoServer::_HandleStatusForNotification(BMessage* message)
 	// ask to disconnect) turns this plain DISCONNECTED into a RECONNECTING
 	// countdown. Rewrite the very message we're about to broadcast so clients
 	// never flash "Disconnected" first.
-	if (newState == VPN_STATE_DISCONNECTED && _StartReconnectCountdown()) {
+	// The same goes for an attempt of ours that failed, unless trying again
+	// can't help.
+	const char* reason = NULL;
+	if (message->FindString(kFieldDetail, &reason) != B_OK)
+		reason = "";
+	bool failedAttempt = newState == VPN_STATE_ERROR && fReconnectAttempt > 0
+		&& strcmp(reason, "authentication failed") != 0;
+	if ((newState == VPN_STATE_DISCONNECTED || failedAttempt)
+			&& _StartReconnectCountdown()) {
 		newState = VPN_STATE_RECONNECTING;
 		BString detail = _ReconnectDetail();
 		if (message->ReplaceInt32(kFieldState, newState) != B_OK)
@@ -979,6 +988,8 @@ SotoportegoServer::_ArmReconnect(const BMessage* connectMessage,
 BString
 SotoportegoServer::_ReconnectDetail() const
 {
+	if (fReconnectWaitsForNetwork)
+		return "waiting for the network";
 	BString detail;
 	detail << "retry in " << fReconnectSecondsLeft << "s (attempt "
 		<< fReconnectAttempt << "/" << kReconnectMaxAttempts << ")";
@@ -1017,6 +1028,15 @@ SotoportegoServer::_HandleReconnectTick()
 	if (fReconnectSecondsLeft > 1) {
 		fReconnectSecondsLeft--;
 		_BroadcastReconnecting();
+		return;
+	}
+
+	// Don't use the attempts up while there is no network at all.
+	if (!RouteTable::HasDefault()) {
+		if (!fReconnectWaitsForNetwork) {
+			fReconnectWaitsForNetwork = true;
+			_BroadcastReconnecting();
+		}
 		return;
 	}
 
@@ -1064,6 +1084,7 @@ SotoportegoServer::_CancelReconnect()
 	delete fReconnectTimer;
 	fReconnectTimer = NULL;
 	fReconnectSecondsLeft = 0;
+	fReconnectWaitsForNetwork = false;
 }
 
 

@@ -189,6 +189,7 @@ private:
 			bool					fReconnectArmed;	// a connect happened
 			int32					fReconnectAttempt;	// 0 = none in progress
 			int32					fReconnectSecondsLeft;
+			bool					fReconnectWaitsForNetwork;
 			BMessageRunner*			fReconnectTimer;	// 1 Hz tick, NULL when idle
 };
 
