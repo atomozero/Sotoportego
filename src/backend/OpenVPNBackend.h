@@ -14,6 +14,7 @@
 
 #include <vector>
 
+#include "CarrierRoutes.h"
 #include "OpenVPNManagement.h"
 #include "TunDevice.h"
 #include "VPNBackend.h"
@@ -240,7 +241,7 @@ private:
 	// Carrier default routes we removed other than the one openvpn reported
 	// (a second interface, a gateway that changed on a DHCP renew), so
 	// _RemoveRoutes can put them back when the session ends.
-			std::vector<TunDevice::DefaultRoute> fRemovedDefaults;
+			CarrierRoutes		fCarrierRoutes;
 };
 
 

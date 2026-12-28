@@ -49,7 +49,7 @@ static const uint32 kMsgRouteWatch		= 'oRWt';
 static const int kRouteRetryAttempts		= 10;	// 5s total
 static const bigtime_t kRouteRetryInterval	= 500000;
 // How often the watchdog re-reads the routing table while CONNECTED.
-static const bigtime_t kRouteWatchInterval	= 5000000;
+static const bigtime_t kRouteWatchInterval	= 2000000;
 
 // Reader buffer size; openvpn lines are short.
 static const size_t kReaderBufferSize	= 2048;
@@ -1369,8 +1369,8 @@ OpenVPNBackend::_EnsureRoutes(const BString& vpnServerIP)
 			if (!is_tunnel_route(route, fTunInterface, tunPeer)
 					&& !is_tunnel_route(route, fTunInterface,
 						fInstalledTunPeer)) {
-				delete_default_route(route);
 				_RememberRemovedDefault(route, origGateway, origGatewayIface);
+				delete_default_route(route);
 			} else if (route.gateway == tunPeer) {
 				haveTunDefault = true;
 			} else {
@@ -1390,6 +1390,9 @@ OpenVPNBackend::_EnsureRoutes(const BString& vpnServerIP)
 			delete_default_route(stale);
 		}
 	}
+
+	// The tun can't carry IPv6: without this it would go around the tunnel.
+	fCarrierRoutes.Remove(false, true);
 
 	if (!haveTunDefault) {
 		const char* const addDefault[] = {
@@ -1446,13 +1449,7 @@ OpenVPNBackend::_RememberRemovedDefault(const TunDevice::DefaultRoute& route,
 	// The carrier route openvpn reported is restored by _ApplyRestore.
 	if (route.gateway == origGateway && route.iface == origGatewayIface)
 		return;
-	for (size_t i = 0; i < fRemovedDefaults.size(); i++) {
-		if (fRemovedDefaults[i].gateway == route.gateway
-				&& fRemovedDefaults[i].iface == route.iface) {
-			return;
-		}
-	}
-	fRemovedDefaults.push_back(route);
+	fCarrierRoutes.Remember(route);
 }
 
 
@@ -1460,7 +1457,7 @@ bool
 OpenVPNBackend::_RoutesLookRight(bool* known) const
 {
 	std::vector<TunDevice::DefaultRoute> routes;
-	if (!TunDevice::ListDefaultRoutes(routes)) {
+	if (!TunDevice::ListDefaultRoutes(routes, true, true)) {
 		if (known != NULL)
 			*known = false;
 		return false;
@@ -1630,17 +1627,7 @@ OpenVPNBackend::_RemoveRoutes()
 		fOrigGatewayIface, fInstalledServerIP);
 	// Put back any other carrier default we had to take away while the
 	// tunnel owned the default route.
-	for (size_t i = 0; i < fRemovedDefaults.size(); i++) {
-		const TunDevice::DefaultRoute& route = fRemovedDefaults[i];
-		if (route.gateway.Length() == 0)
-			continue;
-		const char* const restore[] = {
-			"route", "add", route.iface.String(), "inet", "0.0.0.0",
-			"gw", route.gateway.String(), "netmask", "0.0.0.0", NULL
-		};
-		TunDevice::RunRoute(restore);
-	}
-	fRemovedDefaults.clear();
+	fCarrierRoutes.Restore();
 	fRoutesInstalled = false;
 	_RemoveSessionFile();
 	fInstalledServerIP = "";

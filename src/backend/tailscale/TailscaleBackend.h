@@ -12,6 +12,7 @@
 
 #include <vector>
 
+#include "CarrierRoutes.h"
 #include "VPNBackend.h"
 #include "VPNStats.h"
 
@@ -220,6 +221,7 @@ private:
 			BString				fExitOrigGateway;	// carrier default we replaced
 			BString				fExitOrigGatewayIface;
 			bool				fExitDefaultReplaced;
+			CarrierRoutes		fCarrierRoutes;
 
 			// The magicsock UDP socket (worker-owned) and our discovered public
 			// endpoint.

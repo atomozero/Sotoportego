@@ -36,10 +36,15 @@
 static const uint32 kMsgWgConnected		= 'wgCo';
 static const uint32 kMsgWgStats			= 'wgSt';
 static const uint32 kMsgWgReaderExited	= 'wgRx';
+static const uint32 kMsgWgRouteWatch	= 'wgRw';
 
 // PersistentKeepalive fallback and the reader's poll cadence.
 static const bigtime_t kReaderPollInterval	= 250000;	// 0.25s select timeout
 static const int kHandshakeAttempts			= 3;
+// How often a full tunnel makes sure that nothing goes around it, and how many
+// failed repairs in a row end the session.
+static const bigtime_t kRouteWatchInterval	= 2000000;
+static const int kRouteRepairAttempts		= 3;
 
 // WireGuard session timers: rekey after 120s, and stop using the keys at 180s.
 static const bigtime_t kRekeyAfterTime		= 120LL * 1000000;
@@ -110,7 +115,11 @@ WireGuardBackend::WireGuardBackend()
 	fEndpointIP(),
 	fTunSelfIP(),
 	fRoutesInstalled(false),
-	fReplacedDefault(false),
+	fFullTunnel(false),
+	fBlockIPv6(false),
+	fCarrierRoutes(),
+	fRouteRepairFailures(0),
+	fFailure(),
 	fOrigGateway(),
 	fOrigGatewayIface(),
 	fUdpSocket(-1),
@@ -175,6 +184,7 @@ WireGuardBackend::Connect(const VPNProfile& profile)
 	fRemoteIP = fConfig.peer.endpointHost;
 	fLocalIP = fConfig.address;		// display value; refined once tun is up
 	fStopRequested = false;
+	fFailure = "";
 	fStats.Reset();
 
 	// Step 1: turn the base64 key material into raw bytes up front, so a
@@ -281,8 +291,18 @@ WireGuardBackend::MessageReceived(BMessage* message)
 	switch (message->what) {
 		case kMsgWgConnected:
 			// Steer traffic into the tunnel now that transport keys are live.
-			_InstallRoutes();
-			_SetState(VPN_STATE_CONNECTED);
+			// Without the routes everything would go on around the tunnel, so
+			// don't claim to be connected then.
+			if (fStopRequested)
+				break;
+			if (_InstallRoutes())
+				_SetState(VPN_STATE_CONNECTED);
+			else
+				_Fail("could not route the traffic into the tunnel");
+			break;
+
+		case kMsgWgRouteWatch:
+			_HandleRouteWatch();
 			break;
 
 		case kMsgWgStats:
@@ -304,7 +324,9 @@ WireGuardBackend::MessageReceived(BMessage* message)
 			const char* detail = NULL;
 			message->FindString("detail", &detail);
 			_Cleanup();
-			if (detail != NULL && detail[0] != '\0')
+			if (fFailure.Length() > 0)
+				_SetState(VPN_STATE_ERROR, fFailure.String());
+			else if (detail != NULL && detail[0] != '\0')
 				_SetState(VPN_STATE_ERROR, detail);
 			else
 				_SetState(VPN_STATE_DISCONNECTED);
@@ -324,8 +346,7 @@ WireGuardBackend::RecoverIfCrashed()
 	// A previous run that died mid-session may have left the resolver pointing
 	// at the tunnel's DNS -- restore the saved original so name resolution
 	// works again before the user even reconnects.
-	// TODO(wireguard): also roll back a leftover tun slot / routes (needs a
-	// session file, as OpenVPNBackend has).
+	// The default routes are put back by CarrierRoutes::RecoverIfCrashed().
 	_RestoreDns();
 }
 
@@ -757,82 +778,63 @@ WireGuardBackend::_ReplayValidate(uint64 counter)
 }
 
 
-void
+bool
 WireGuardBackend::_InstallRoutes()
 {
 	if (fRoutesInstalled)
-		return;
+		return true;
 
 	std::vector<AllowedRoute> cidrs;
 	std::vector<BString> skippedV6;
 	WireGuardRoutes::ParseAllowedIPs(fConfig.peer.allowedIPs, cidrs, skippedV6);
 
-	// Surface any IPv6 AllowedIPs we can't honour: Haiku's tun driver has no
-	// AF_INET6, so IPv6 can't be routed through the tunnel. If the config asked
-	// for a full IPv6 tunnel (::/0), that traffic would leak outside the tunnel
-	// on an IPv6-capable host -- warn loudly rather than fail silently.
+	fFullTunnel = false;
+	for (size_t i = 0; i < cidrs.size(); i++)
+		fFullTunnel = fFullTunnel || cidrs[i].isDefault;
+
+	// Haiku's tun driver has no AF_INET6, so IPv6 can't be routed through the
+	// tunnel. With a full tunnel the IPv6 default routes are taken out, so
+	// that nothing leaves around it.
+	fBlockIPv6 = fFullTunnel;
 	if (!skippedV6.empty()) {
 		BString list;
-		bool v6Default = false;
 		for (size_t i = 0; i < skippedV6.size(); i++) {
 			if (i > 0)
 				list << ", ";
 			list << skippedV6[i];
 			if (skippedV6[i] == "::/0")
-				v6Default = true;
+				fBlockIPv6 = true;
 		}
 		fprintf(stderr, "[WireGuard] IPv6 AllowedIPs not routed (Haiku tun has "
 			"no AF_INET6): %s\n", list.String());
-		if (v6Default) {
-			fprintf(stderr, "[WireGuard] warning: ::/0 requested but IPv6 can't "
-				"be tunnelled here; IPv6 traffic will bypass the VPN on an "
-				"IPv6-capable host\n");
-		}
 	}
 
 	if (cidrs.empty()) {
-		printf("[WireGuard] no IPv4 AllowedIPs to route\n");
-		return;
+		fprintf(stderr, "[WireGuard] no IPv4 AllowedIPs to route\n");
+		return false;
 	}
 
-	bool anyDefault = false;
-	for (size_t i = 0; i < cidrs.size(); i++)
-		anyDefault = anyDefault || cidrs[i].isDefault;
-
-	// The endpoint pin and the full-tunnel default swap both need the carrier's
-	// current gateway. Discovering it can fail (route-table parsing); a full
-	// tunnel without it would loop our own UDP, so bail rather than break the
-	// user's internet.
+	// The endpoint pin needs the carrier's current gateway. A full tunnel
+	// without it would loop our own UDP.
 	fOrigGateway = "";
 	fOrigGatewayIface = "";
-	fReplacedDefault = false;
 	if (!TunDevice::DefaultGateway(fOrigGateway, fOrigGatewayIface)
-			&& anyDefault) {
+			&& fFullTunnel) {
 		fprintf(stderr, "[WireGuard] no default gateway found; refusing to "
 			"install a full-tunnel route (it would loop)\n");
-		return;
+		return false;
 	}
+
+	// From here on _RemoveRoutes() has something to undo.
+	fRoutesInstalled = true;
 
 	// 1) Pin the endpoint to the carrier so our encrypted UDP doesn't try to
 	// flow back through the tunnel it carries.
-	if (fEndpointIP.Length() > 0 && fOrigGateway.Length() > 0) {
-		const char* const pin[] = {
-			"route", "add", fOrigGatewayIface.String(), "inet",
-			fEndpointIP.String(), "gw", fOrigGateway.String(),
-			"netmask", "255.255.255.255", NULL
-		};
-		TunDevice::RunRoute(pin);
-	}
+	_PinEndpoint(true);
 
-	// 2) For a full tunnel, drop the carrier default before adding ours.
-	if (anyDefault && fOrigGateway.Length() > 0) {
-		const char* const drop[] = {
-			"route", "delete", fOrigGatewayIface.String(), "inet", "0.0.0.0",
-			"gw", fOrigGateway.String(), "netmask", "0.0.0.0", NULL
-		};
-		TunDevice::RunRoute(drop);
-		fReplacedDefault = true;
-	}
+	// 2) Take the carrier's default routes out, all of them.
+	if (fFullTunnel || fBlockIPv6)
+		fCarrierRoutes.Remove(fFullTunnel, fBlockIPv6);
 
 	// 3) Route each AllowedIPs range into the tun, using the interface's own
 	// address as the on-link next hop (the tun is point-to-point self).
@@ -845,19 +847,147 @@ WireGuardBackend::_InstallRoutes()
 		TunDevice::RunRoute(add);
 	}
 
+	if ((fFullTunnel || fBlockIPv6) && !_RoutesLookRight()
+			&& !_RepairRoutes()) {
+		_RemoveRoutes();
+		return false;
+	}
+
 	// For a full tunnel, point the resolver at the tunnel's DNS: otherwise
 	// name resolution would try to reach the carrier's resolver through the
 	// tunnel (which the peer won't route) and every lookup would fail.
-	if (fReplacedDefault)
+	if (fFullTunnel)
 		_ApplyDns();
 
-	fRoutesInstalled = true;
+	if (fFullTunnel || fBlockIPv6)
+		_StartRouteWatch();
+	return true;
+}
+
+
+void
+WireGuardBackend::_PinEndpoint(bool add)
+{
+	if (fEndpointIP.Length() == 0 || fOrigGateway.Length() == 0)
+		return;
+	const char* const pin[] = {
+		"route", add ? "add" : "delete", fOrigGatewayIface.String(), "inet",
+		fEndpointIP.String(), "gw", fOrigGateway.String(),
+		"netmask", "255.255.255.255", NULL
+	};
+	TunDevice::RunRoute(pin);
+}
+
+
+// Whether nothing but the tunnel has a default route, for the address families
+// it has to cover.
+bool
+WireGuardBackend::_RoutesLookRight() const
+{
+	std::vector<TunDevice::DefaultRoute> routes;
+	if (!TunDevice::ListDefaultRoutes(routes, fFullTunnel, fBlockIPv6))
+		return false;
+
+	bool haveTunnel = false;
+	for (size_t i = 0; i < routes.size(); i++) {
+		if (!TunDevice::IsTunInterface(routes[i].iface))
+			return false;
+		haveTunnel = haveTunnel || (!routes[i].ipv6
+			&& routes[i].gateway == fTunSelfIP);
+	}
+	return haveTunnel || !fFullTunnel;
+}
+
+
+bool
+WireGuardBackend::_RepairRoutes()
+{
+	fCarrierRoutes.Remove(fFullTunnel, fBlockIPv6);
+
+	// The carrier may have another gateway now (a new network), and its
+	// routes are gone after the interface went down.
+	BString gateway;
+	BString iface;
+	if (fFullTunnel && fCarrierRoutes.Gateway(gateway, iface)) {
+		bool known = false;
+		bool pinned = TunDevice::HasHostRoute(fEndpointIP, &known);
+		if (gateway != fOrigGateway || iface != fOrigGatewayIface) {
+			if (pinned)
+				_PinEndpoint(false);
+			fOrigGateway = gateway;
+			fOrigGatewayIface = iface;
+			_PinEndpoint(true);
+		} else if (known && !pinned)
+			_PinEndpoint(true);
+	}
+
+	if (_RoutesLookRight())
+		return true;
+	if (fFullTunnel) {
+		const char* const add[] = {
+			"route", "add", fTunInterface.String(), "inet", "0.0.0.0", "gw",
+			fTunSelfIP.String(), "netmask", "0.0.0.0", NULL
+		};
+		TunDevice::RunRoute(add);
+	}
+	return _RoutesLookRight();
+}
+
+
+void
+WireGuardBackend::_StartRouteWatch()
+{
+	BMessage tick(kMsgWgRouteWatch);
+	delete fTimer;
+	fTimer = new BMessageRunner(BMessenger(this), &tick, kRouteWatchInterval);
+	fRouteRepairFailures = 0;
+	if (fTimer->InitCheck() != B_OK)
+		fprintf(stderr, "[WireGuard] could not start the route watchdog\n");
+}
+
+
+void
+WireGuardBackend::_HandleRouteWatch()
+{
+	if (fState != VPN_STATE_CONNECTED || !fRoutesInstalled || fStopRequested)
+		return;
+
+	bool known = false;
+	bool pinned = !fFullTunnel || TunDevice::HasHostRoute(fEndpointIP, &known)
+		|| !known;
+	if (!pinned || !_RoutesLookRight()) {
+		fprintf(stderr, "[WireGuard] the routes changed under the tunnel; "
+			"repairing\n");
+		if (_RepairRoutes())
+			fRouteRepairFailures = 0;
+		else if (++fRouteRepairFailures >= kRouteRepairAttempts) {
+			_Fail("could not keep the traffic in the tunnel");
+			return;
+		}
+	}
+
+	// A DHCP renewal writes the resolvers of the network again.
+	if (fFullTunnel)
+		_ApplyDns();
+}
+
+
+// Ends the session with an error. The state changes when the reader is done.
+void
+WireGuardBackend::_Fail(const char* detail)
+{
+	fprintf(stderr, "[WireGuard] %s\n", detail);
+	fFailure = detail;
+	fStopRequested = true;
 }
 
 
 void
 WireGuardBackend::_RemoveRoutes()
 {
+	delete fTimer;
+	fTimer = NULL;
+
 	if (!fRoutesInstalled)
 		return;
 
@@ -875,24 +1005,12 @@ WireGuardBackend::_RemoveRoutes()
 		TunDevice::RunRoute(del);
 	}
 
-	if (fReplacedDefault && fOrigGateway.Length() > 0) {
-		const char* const restore[] = {
-			"route", "add", fOrigGatewayIface.String(), "inet", "0.0.0.0",
-			"gw", fOrigGateway.String(), "netmask", "0.0.0.0", NULL
-		};
-		TunDevice::RunRoute(restore);
-	}
-	if (fEndpointIP.Length() > 0 && fOrigGateway.Length() > 0) {
-		const char* const unpin[] = {
-			"route", "delete", fOrigGatewayIface.String(), "inet",
-			fEndpointIP.String(), "gw", fOrigGateway.String(),
-			"netmask", "255.255.255.255", NULL
-		};
-		TunDevice::RunRoute(unpin);
-	}
+	fCarrierRoutes.Restore();
+	_PinEndpoint(false);
 
 	fRoutesInstalled = false;
-	fReplacedDefault = false;
+	fFullTunnel = false;
+	fBlockIPv6 = false;
 }
 
 
@@ -902,6 +1020,31 @@ static const char* const kResolvConf
 	= "/boot/system/settings/network/resolv.conf";
 static const char* const kResolvBackup
 	= "/boot/system/settings/network/resolv.conf.sotoportego";
+
+
+static bool
+read_file(const char* path, BString& content)
+{
+	BFile file(path, B_READ_ONLY);
+	off_t size;
+	if (file.InitCheck() != B_OK || file.GetSize(&size) != B_OK
+			|| size > 65536) {
+		return false;
+	}
+	char* buffer = content.LockBuffer(size + 1);
+	ssize_t got = buffer != NULL ? file.Read(buffer, size) : -1;
+	content.UnlockBuffer(got > 0 ? got : 0);
+	return got == size;
+}
+
+
+static bool
+write_file(const char* path, const BString& content)
+{
+	BFile file(path, B_WRITE_ONLY | B_CREATE_FILE | B_ERASE_FILE);
+	return file.InitCheck() == B_OK
+		&& file.Write(content.String(), content.Length()) == content.Length();
+}
 
 
 void
@@ -925,21 +1068,33 @@ WireGuardBackend::_ApplyDns()
 	if (ns.Length() == 0)
 		return;
 
-	// Preserve the original once; a leftover backup means a prior session's
-	// original -- keep it rather than saving our own modified file over it.
-	BEntry backup(kResolvBackup);
-	if (!backup.Exists())
-		rename(kResolvConf, kResolvBackup);
-
-	BFile out(kResolvConf, B_WRITE_ONLY | B_CREATE_FILE | B_ERASE_FILE);
-	if (out.InitCheck() != B_OK) {
-		fprintf(stderr, "[WireGuard] could not write %s\n", kResolvConf);
-		return;
-	}
 	BString content;
 	content << "# Set by Sotoportego for the WireGuard tunnel\nnameserver "
 		<< ns << "\n";
-	out.Write(content.String(), content.Length());
+
+	BString current;
+	read_file(kResolvConf, current);
+	if (current == content)
+		return;
+
+	// Preserve the original; a leftover backup means a prior session's
+	// original -- keep it rather than saving our own modified file over it.
+	// When the network was configured again while we are connected, what it
+	// wrote is the new original.
+	BEntry backup(kResolvBackup);
+	if (!backup.Exists())
+		rename(kResolvConf, kResolvBackup);
+	else if (current.Length() > 0 && current.FindFirst(content) < 0)
+		rename(kResolvConf, kResolvBackup);
+	else if (current.Length() > 0) {
+		current.RemoveFirst(content);
+		write_file(kResolvBackup, current);
+	}
+
+	if (!write_file(kResolvConf, content)) {
+		fprintf(stderr, "[WireGuard] could not write %s\n", kResolvConf);
+		return;
+	}
 	printf("[WireGuard] DNS -> %s (through the tunnel)\n", ns.String());
 }
 
@@ -1147,9 +1302,6 @@ WireGuardBackend::_Cleanup()
 	// Drop our routes before the interface goes away, so the carrier default
 	// is restored while its gateway is still reachable.
 	_RemoveRoutes();
-
-	delete fTimer;
-	fTimer = NULL;
 
 	if (fTunFd >= 0) {
 		close(fTunFd);

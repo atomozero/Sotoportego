@@ -21,6 +21,7 @@
 #include <FindDirectory.h>
 #include <Path.h>
 
+#include "CarrierRoutes.h"
 #include "GeoLookup.h"
 #include "OpenVPNBackend.h"
 #include "OpenVPNConfigParser.h"
@@ -153,6 +154,7 @@ SotoportegoServer::ReadyToRun()
 	fOpenVPN->RecoverIfCrashed();
 	fWireGuard->RecoverIfCrashed();
 	fTailscale->RecoverIfCrashed();
+	CarrierRoutes::RecoverIfCrashed();
 
 	// Kick off the first "where are we without a VPN?" lookup. The answer
 	// lands later as kMsgHomeGeoResult and is folded into every subsequent

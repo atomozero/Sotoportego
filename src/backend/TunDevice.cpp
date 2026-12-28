@@ -252,6 +252,83 @@ TunDevice::ListDefaultRoutes(std::vector<DefaultRoute>& outRoutes)
 
 
 bool
+TunDevice::ListDefaultRoutes(std::vector<DefaultRoute>& outRoutes, bool ipv4,
+	bool ipv6)
+{
+	outRoutes.clear();
+	if (ipv4 && !ListDefaultRoutes(outRoutes))
+		return false;
+	if (!ipv6)
+		return true;
+
+	// The IPv6 table has no netmask column:
+	//   ::/0        fe80::2 D----- /dev/net/virtio/0
+	FILE* fp = popen("route list inet6 2>/dev/null", "r");
+	if (fp == NULL)
+		return false;
+	char line[512];
+	while (fgets(line, sizeof(line), fp) != NULL) {
+		char destination[128];
+		char gateway[128];
+		char flags[32];
+		char iface[128];
+		if (sscanf(line, "%127s %127s %31s %127s", destination, gateway, flags,
+				iface) != 4 || strcmp(destination, "::/0") != 0) {
+			continue;
+		}
+		DefaultRoute route;
+		if (strcmp(gateway, "-") != 0)
+			route.gateway = gateway;
+		route.iface = iface;
+		route.ipv6 = true;
+		outRoutes.push_back(route);
+	}
+	int status = pclose(fp);
+	return !WIFEXITED(status) || WEXITSTATUS(status) != 127;
+}
+
+
+bool
+TunDevice::IsTunInterface(const BString& iface)
+{
+	return iface.StartsWith("tun/") || iface.StartsWith("/dev/tun/");
+}
+
+
+static void
+change_default_route(const char* command, const TunDevice::DefaultRoute& route)
+{
+	const char* argv[8];
+	int count = 0;
+	argv[count++] = "route";
+	argv[count++] = command;
+	argv[count++] = route.iface.String();
+	argv[count++] = route.ipv6 ? "inet6" : "inet";
+	argv[count++] = "default";
+	if (route.gateway.Length() > 0) {
+		argv[count++] = "gw";
+		argv[count++] = route.gateway.String();
+	}
+	argv[count] = NULL;
+	TunDevice::RunRoute(argv);
+}
+
+
+void
+TunDevice::AddDefaultRoute(const DefaultRoute& route)
+{
+	change_default_route("add", route);
+}
+
+
+void
+TunDevice::DeleteDefaultRoute(const DefaultRoute& route)
+{
+	change_default_route("delete", route);
+}
+
+
+bool
 TunDevice::HasHostRoute(const BString& dest, bool* known)
 {
 	std::vector<RouteLine> table;
@@ -273,13 +350,13 @@ TunDevice::HasHostRoute(const BString& dest, bool* known)
 bool
 TunDevice::DefaultGateway(BString& gateway, BString& iface)
 {
-	// The first default route that has a next-hop -- the carrier's gateway
-	// when no tunnel has taken the default over yet.
+	// The first default route that has a next-hop and isn't a tunnel's.
 	std::vector<DefaultRoute> routes;
 	if (!ListDefaultRoutes(routes))
 		return false;
 	for (size_t i = 0; i < routes.size(); i++) {
-		if (routes[i].gateway.Length() > 0) {
+		if (routes[i].gateway.Length() > 0
+				&& !IsTunInterface(routes[i].iface)) {
 			gateway = routes[i].gateway;
 			iface = routes[i].iface;
 			return true;

@@ -1406,11 +1406,9 @@ TailscaleBackend::_EnableExitNode(const char* nodeKeyHex)
 
 	// Swap the default route onto the tun (all non-carve-out traffic now exits
 	// through the peer, which advertises 0.0.0.0/0 and is picked by the demux).
-	const char* const drop[] = {
-		"route", "delete", iface.String(), "inet", "0.0.0.0",
-		"gw", gw.String(), "netmask", "0.0.0.0", NULL
-	};
-	TunDevice::RunRoute(drop);
+	// The other default routes go too, of further networks and of IPv6, which
+	// the tun can't carry: they would lead around the exit node.
+	fCarrierRoutes.Remove(true, true);
 	const char* const add[] = {
 		"route", "add", fTunInterface.String(), "inet", "0.0.0.0",
 		"gw", fTunSelfIP.String(), "netmask", "0.0.0.0", NULL
@@ -1440,14 +1438,7 @@ TailscaleBackend::_DisableExitNode()
 			"gw", fTunSelfIP.String(), "netmask", "0.0.0.0", NULL
 		};
 		TunDevice::RunRoute(drop);
-		if (fExitOrigGateway.Length() > 0) {
-			const char* const restore[] = {
-				"route", "add", fExitOrigGatewayIface.String(), "inet",
-				"0.0.0.0", "gw", fExitOrigGateway.String(),
-				"netmask", "0.0.0.0", NULL
-			};
-			TunDevice::RunRoute(restore);
-		}
+		fCarrierRoutes.Restore();
 	}
 	for (size_t i = 0; i < fExitCarveouts.size(); i++) {
 		const char* const unpin[] = {
@@ -1518,6 +1509,8 @@ TailscaleBackend::_SyncExitNode()
 		if (desired.Length() > 0)
 			_EnableExitNode(desired.String());
 	} else if (fActiveExitNode.Length() > 0) {
+		// DHCP and router advertisements put default routes back.
+		fCarrierRoutes.Remove(true, true);
 		_ReconcileExitCarveouts();
 	}
 }

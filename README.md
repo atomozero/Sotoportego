@@ -107,8 +107,24 @@ the daemon automatically via `be_roster`.
 ### WireGuard
 
 Import a `.conf` the same way as an `.ovpn` and Connect. A full tunnel
-(`0.0.0.0/0`) swaps the default route and applies the config's DNS. IPv6
-`AllowedIPs` are logged and skipped — Haiku's tun driver has no `AF_INET6`.
+(`0.0.0.0/0`, or its two halves `0.0.0.0/1, 128.0.0.0/1`) takes over the
+default route and applies the config's DNS. IPv6 `AllowedIPs` are logged and
+skipped — Haiku's tun driver has no `AF_INET6`.
+
+### What a full tunnel covers
+
+While a full tunnel is up — OpenVPN, WireGuard or a Tailscale exit node —
+Sotoportego takes the default routes of all the network connections out of the
+routing table, the IPv6 ones too, and looks every couple of seconds whether
+DHCP or a router put one back. They return when you disconnect, or when the
+daemon starts again after a crash. IPv6 sites are therefore not reachable
+during the connection. If the traffic can't be kept in the tunnel, the
+connection ends with an error.
+
+The local network stays reachable directly, and with it a DNS server in there:
+OpenVPN sessions don't take over the DNS servers of the VPN yet, so the names
+you look up can still go to the resolver of your network. There is no kill switch: between
+losing a connection and reconnecting, traffic leaves the normal way.
 
 ### Tailscale *(experimental)*
 

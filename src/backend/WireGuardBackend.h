@@ -11,6 +11,7 @@
 #include <OS.h>
 #include <String.h>
 
+#include "CarrierRoutes.h"
 #include "VPNBackend.h"
 #include "WireGuardConfigParser.h"
 
@@ -93,8 +94,16 @@ private:
 
 	// Install / remove the AllowedIPs routes (and, for a full tunnel, the
 	// endpoint pin + default-route swap), all via TunDevice::RunRoute.
-			void				_InstallRoutes();
+	// False when a full tunnel can't be guaranteed: then nothing is changed.
+			bool				_InstallRoutes();
 			void				_RemoveRoutes();
+			void				_PinEndpoint(bool add);
+			bool				_RoutesLookRight() const;
+			bool				_RepairRoutes();
+	// Something else can put a default route back at any time.
+			void				_StartRouteWatch();
+			void				_HandleRouteWatch();
+			void				_Fail(const char* detail);
 
 	// Point the system resolver at the tunnel's DNS for a full tunnel, and
 	// restore it on teardown. The original resolv.conf is moved aside so a
@@ -144,7 +153,11 @@ private:
 			BString				fTunSelfIP;
 	// Routing teardown state.
 			bool				fRoutesInstalled;
-			bool				fReplacedDefault;
+			bool				fFullTunnel;
+			bool				fBlockIPv6;
+			CarrierRoutes		fCarrierRoutes;
+			int32				fRouteRepairFailures;
+			BString				fFailure;		// why _Fail() ended the session
 			BString				fOrigGateway;
 			BString				fOrigGatewayIface;
 
@@ -157,7 +170,7 @@ private:
 	// seen (1-based), fReplayBitmap the 8192-bit seen-set (RFC 6479).
 			uint64				fReplayCounter;
 			uint64				fReplayBitmap[128];
-	// Reserved for a future keepalive BMessageRunner. NULL when idle.
+	// Drives _HandleRouteWatch(). NULL when idle.
 			BMessageRunner*		fTimer;
 			bool				fStopRequested;
 };

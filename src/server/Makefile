@@ -28,6 +28,7 @@ SRCS = \
 	../backend/OpenVPNBackend.cpp \
 	../backend/OpenVPNManagement.cpp \
 	../backend/TunDevice.cpp \
+	../backend/CarrierRoutes.cpp \
 	../backend/WireGuardBackend.cpp \
 	../backend/WireGuardCrypto.cpp \
 	../backend/tailscale/TailscaleBackend.cpp \
