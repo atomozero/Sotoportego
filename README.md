@@ -115,19 +115,27 @@ skipped — Haiku's tun driver has no `AF_INET6`.
 
 While a full tunnel is up — OpenVPN, WireGuard or a Tailscale exit node —
 Sotoportego takes the default routes of all the network connections out of the
-routing table, the IPv6 ones too, and looks every couple of seconds whether
-DHCP or a router put one back. They return when you disconnect, or when the
-daemon starts again after a crash. IPv6 sites are therefore not reachable
-during the connection. If the traffic can't be kept in the tunnel, the
-connection ends with an error.
+routing table, the IPv6 ones too, and looks four times a second whether DHCP
+or a router put one back. They return when you disconnect, or when the daemon
+starts again after a crash. IPv6 sites are therefore not reachable during the
+connection. If the traffic can't be kept in the tunnel, the connection ends
+with an error.
 
-The local network stays reachable directly, and with it a DNS server in there:
-OpenVPN sessions don't take over the DNS servers of the VPN yet, so the names
-you look up can still go to the resolver of your network.
+Names are looked up at the DNS servers of the VPN, through the tunnel: the
+ones in the WireGuard config, or the ones the OpenVPN server sends or the
+profile names (`dhcp-option DNS`). Your own `resolv.conf` is kept next to it as
+`resolv.conf.sotoportego` and comes back at the end.
 
-A route that comes back stays for two or three seconds before it is taken out
-again. There is no kill switch: between losing a connection and reconnecting,
-traffic leaves the normal way.
+What is not covered:
+
+* The local network stays reachable directly. When the VPN names no DNS server,
+  and with a Tailscale exit node, your own DNS servers stay in use: if they are
+  in the local network, they see the names you look up. Sotoportego doesn't
+  pick a server for you; for OpenVPN and WireGuard it says so when it connects.
+* A route that comes back stays for up to about a quarter of a second.
+* There is no kill switch. While OpenVPN reconnects by itself nothing leaves
+  around the tunnel, but when a connection ends and Sotoportego starts a new
+  one, traffic leaves the normal way in between.
 
 ### Tailscale *(experimental)*
 
@@ -183,8 +191,8 @@ sotoportego_cli watch [seconds]         # print status changes for a while
 ## Verify the tunnel
 
 `scripts/verify-tunnel.sh`, run from another terminal while **Connected**,
-asserts in order that a `tun/N` exists, the default route is on it, and an
-external-IP check reports a different address than the local wifi IP — the only
+asserts in order that a `tun/N` exists, the default route is on it, there is no
+other default route (IPv4 or IPv6), and an external-IP check reports a different address than the local wifi IP — the only
 step that proves outbound traffic is actually carried by the tunnel. It exits
 non-zero on the first failure.
 
