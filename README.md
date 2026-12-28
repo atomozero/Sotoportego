@@ -123,8 +123,11 @@ connection ends with an error.
 
 The local network stays reachable directly, and with it a DNS server in there:
 OpenVPN sessions don't take over the DNS servers of the VPN yet, so the names
-you look up can still go to the resolver of your network. There is no kill switch: between
-losing a connection and reconnecting, traffic leaves the normal way.
+you look up can still go to the resolver of your network.
+
+A route that comes back stays for two or three seconds before it is taken out
+again. There is no kill switch: between losing a connection and reconnecting,
+traffic leaves the normal way.
 
 ### Tailscale *(experimental)*
 
