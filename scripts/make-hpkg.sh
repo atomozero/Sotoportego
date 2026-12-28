@@ -12,7 +12,7 @@ set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 
-VERSION=0.3.1-1
+VERSION=0.4.0-1
 
 # Derive the build architecture from the machine we're building on (x86_64, x86,
 # ...) instead of hard-coding it, so the same script produces a correct package
@@ -62,6 +62,8 @@ mkdir -p "$STAGE/apps/Sotoportego"
 cp "$GUI"    "$STAGE/apps/Sotoportego/Sotoportego"
 cp "$SERVER" "$STAGE/apps/Sotoportego/sotoportego_server"
 cp "$CLI"    "$STAGE/apps/Sotoportego/sotoportego_cli"
+mkdir -p "$STAGE/bin"
+ln -s ../apps/Sotoportego/sotoportego_cli "$STAGE/bin/sotoportego_cli"
 # The checked-in PackageInfo carries an @ARCH@ placeholder so it stays
 # arch-agnostic; fill it in with the arch we actually built for.
 # Deskbar's Applications menu lists the links packages put in

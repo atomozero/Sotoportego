@@ -43,6 +43,24 @@ if [ -z "$DEFAULT_VIA_TUN" ]; then
 fi
 pass "default route uses $TUN_IFACE ($DEFAULT_VIA_TUN)"
 
+# Any other default route, also one for IPv6, is a way around the tunnel.
+OTHERS=$( { route; route list inet6; } 2>/dev/null | awk '
+    (($1 == "0.0.0.0" && $2 == "0.0.0.0") || $1 == "default" || $1 == "::/0") \
+        && $NF !~ /^(\/dev\/)?tun\// { print }
+')
+if [ -n "$OTHERS" ]; then
+    echo "$OTHERS"
+    fail "there is another default route -- traffic can go around the tunnel"
+fi
+pass "no other default route, IPv4 or IPv6"
+
+RESOLV=/boot/system/settings/network/resolv.conf
+if grep -q "Set by Sotoportego" "$RESOLV" 2>/dev/null; then
+    pass "DNS through the VPN: $(awk '/^nameserver/ {printf "%s ", $2}' "$RESOLV")"
+else
+    warn "names are looked up at the DNS servers of your network"
+fi
+
 echo
 echo "== 3. external IP (this is the proof) =="
 # api.ipify.org returns the public IP we appear from. Time out hard so a
