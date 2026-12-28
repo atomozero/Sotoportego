@@ -105,6 +105,7 @@ private:
 	// endpoints) are kept pinned to the carrier and re-pinned as the path shifts
 	// from relay to direct, so our own packets never loop into the tunnel.
 			void				_SyncExitNode();
+			void				_WatchExitRoutes();
 			void				_EnableExitNode(const char* nodeKeyHex);
 			void				_DisableExitNode();
 			void				_ReconcileExitCarveouts();
@@ -218,6 +219,9 @@ private:
 			BString				fDesiredExitNode;	// node key hex, "" = none
 			BString				fActiveExitNode;	// currently applied
 			std::vector<BString>	fExitCarveouts;	// /32s pinned to the carrier
+			// Addresses of the control server and of the relay fExitDerpHost.
+			std::vector<BString>	fExitHostIPs;
+			BString				fExitDerpHost;
 			BString				fExitOrigGateway;	// carrier default we replaced
 			BString				fExitOrigGatewayIface;
 			bool				fExitDefaultReplaced;

@@ -19,6 +19,7 @@
 
 #include <Messenger.h>
 
+#include "RouteTable.h"
 #include "VPNProfile.h"
 #include "VPNProtocol.h"		// kFieldPeer* status fields
 
@@ -1137,6 +1138,7 @@ TailscaleBackend::_RunTunReader()
 {
 	uint8 buf[2048];
 	bigtime_t lastMaint = 0;
+	bigtime_t lastRouteWatch = 0;
 	while (!fStopRequested) {
 		fd_set rd;
 		FD_ZERO(&rd);
@@ -1150,6 +1152,11 @@ TailscaleBackend::_RunTunReader()
 		// thread, whether or not the tun had a packet -- an idle or inbound-only
 		// session must still be rekeyed before REJECT_AFTER_TIME kills it.
 		bigtime_t now = system_time();
+		if (now - lastRouteWatch >= 250000) {
+			if (fActiveExitNode.Length() > 0)
+				_WatchExitRoutes();
+			lastRouteWatch = now;
+		}
 		if (now - lastMaint >= 1000000) {
 			_MaintainPeers();
 			_DerpKeepaliveTick(now);
@@ -1331,9 +1338,18 @@ TailscaleBackend::_ExitUnderlayIPs(const char* nodeKeyHex,
 	// Our own underlay endpoints that must keep leaving on the carrier: the
 	// control server and the DERP relay we ride, plus the exit node's reachable
 	// addresses (its candidate endpoints and any confirmed direct path).
-	resolve_all_ipv4(fControlHost.String(), out);
-	if (fDerpHost.Length() > 0)
-		resolve_all_ipv4(fDerpHost.String(), out);
+	// The names are only looked up once per relay: this runs on the thread that
+	// carries the tunnel's packets, so a lookup that goes through the exit node
+	// would wait for itself.
+	if (fExitHostIPs.empty() || fExitDerpHost != fDerpHost) {
+		std::vector<BString> found;
+		resolve_all_ipv4(fControlHost.String(), found);
+		if (fDerpHost.Length() > 0)
+			resolve_all_ipv4(fDerpHost.String(), found);
+		fExitHostIPs.insert(fExitHostIPs.end(), found.begin(), found.end());
+		fExitDerpHost = fDerpHost;
+	}
+	out.insert(out.end(), fExitHostIPs.begin(), fExitHostIPs.end());
 
 	fSessionLock.Lock();
 	ts::ManagedPeer* p = fSession.Peers().Find(nodeKeyHex);
@@ -1396,24 +1412,15 @@ TailscaleBackend::_EnableExitNode(const char* nodeKeyHex)
 	_ExitUnderlayIPs(nodeKeyHex, underlay);
 	std::vector<BString> carve;
 	ts::ComputeExitCarveouts(underlay, carve);
-	for (size_t i = 0; i < carve.size(); i++) {
-		const char* const pin[] = {
-			"route", "add", iface.String(), "inet", carve[i].String(),
-			"gw", gw.String(), "netmask", "255.255.255.255", NULL
-		};
-		TunDevice::RunRoute(pin);
-	}
+	for (size_t i = 0; i < carve.size(); i++)
+		TunDevice::AddHostRoute(carve[i], gw, iface);
 
 	// Swap the default route onto the tun (all non-carve-out traffic now exits
 	// through the peer, which advertises 0.0.0.0/0 and is picked by the demux).
 	// The other default routes go too, of further networks and of IPv6, which
 	// the tun can't carry: they would lead around the exit node.
-	fCarrierRoutes.Remove(true, true);
-	const char* const add[] = {
-		"route", "add", fTunInterface.String(), "inet", "0.0.0.0",
-		"gw", fTunSelfIP.String(), "netmask", "0.0.0.0", NULL
-	};
-	TunDevice::RunRoute(add);
+	fCarrierRoutes.SetServerRoutes(carve, gw, iface);
+	_WatchExitRoutes();
 
 	fExitOrigGateway = gw;
 	fExitOrigGatewayIface = iface;
@@ -1441,15 +1448,13 @@ TailscaleBackend::_DisableExitNode()
 		fCarrierRoutes.Restore();
 	}
 	for (size_t i = 0; i < fExitCarveouts.size(); i++) {
-		const char* const unpin[] = {
-			"route", "delete", fExitOrigGatewayIface.String(), "inet",
-			fExitCarveouts[i].String(), "gw", fExitOrigGateway.String(),
-			"netmask", "255.255.255.255", NULL
-		};
-		TunDevice::RunRoute(unpin);
+		TunDevice::DeleteHostRoute(fExitCarveouts[i], fExitOrigGateway,
+			fExitOrigGatewayIface);
 	}
 	printf("[tailscale] exit node disabled (%s)\n", fActiveExitNode.String());
 	fExitCarveouts.clear();
+	fExitHostIPs.clear();
+	fExitDerpHost = "";
 	fExitOrigGateway = "";
 	fExitOrigGatewayIface = "";
 	fExitDefaultReplaced = false;
@@ -1476,23 +1481,17 @@ TailscaleBackend::_ReconcileExitCarveouts()
 	if (toAdd.empty() && toRemove.empty())
 		return;
 	for (size_t i = 0; i < toAdd.size(); i++) {
-		const char* const pin[] = {
-			"route", "add", fExitOrigGatewayIface.String(), "inet",
-			toAdd[i].String(), "gw", fExitOrigGateway.String(),
-			"netmask", "255.255.255.255", NULL
-		};
-		TunDevice::RunRoute(pin);
+		TunDevice::AddHostRoute(toAdd[i], fExitOrigGateway,
+			fExitOrigGatewayIface);
 		printf("[tailscale] exit carve-out + %s\n", toAdd[i].String());
 	}
 	for (size_t i = 0; i < toRemove.size(); i++) {
-		const char* const unpin[] = {
-			"route", "delete", fExitOrigGatewayIface.String(), "inet",
-			toRemove[i].String(), "gw", fExitOrigGateway.String(),
-			"netmask", "255.255.255.255", NULL
-		};
-		TunDevice::RunRoute(unpin);
+		TunDevice::DeleteHostRoute(toRemove[i], fExitOrigGateway,
+			fExitOrigGatewayIface);
 	}
 	fExitCarveouts = desired;
+	fCarrierRoutes.SetServerRoutes(fExitCarveouts, fExitOrigGateway,
+		fExitOrigGatewayIface);
 }
 
 
@@ -1508,11 +1507,54 @@ TailscaleBackend::_SyncExitNode()
 			_DisableExitNode();
 		if (desired.Length() > 0)
 			_EnableExitNode(desired.String());
-	} else if (fActiveExitNode.Length() > 0) {
-		// DHCP and router advertisements put default routes back.
-		fCarrierRoutes.Remove(true, true);
+	} else if (fActiveExitNode.Length() > 0)
 		_ReconcileExitCarveouts();
+}
+
+
+// DHCP and router advertisements put default routes back, and a network that
+// goes away takes our own routes along.
+void
+TailscaleBackend::_WatchExitRoutes()
+{
+	fCarrierRoutes.Remove(true, true);
+
+	std::vector<TunDevice::DefaultRoute> routes;
+	if (TunDevice::ListDefaultRoutes(routes, true, false)) {
+		bool present = false;
+		for (size_t i = 0; i < routes.size(); i++)
+			present = present || routes[i].iface == fTunInterface;
+		if (!present) {
+			TunDevice::DefaultRoute route;
+			route.gateway = fTunSelfIP;
+			route.iface = fTunInterface;
+			TunDevice::AddDefaultRoute(route);
+		}
 	}
+
+	if (fActiveExitNode.Length() == 0)
+		return;
+	BString gateway(fExitOrigGateway);
+	BString iface(fExitOrigGatewayIface);
+	bool moved = fCarrierRoutes.UpdateGateway(gateway, iface);
+	if (moved) {
+		printf("[tailscale] the network changed: now through %s on %s\n",
+			gateway.String(), iface.String());
+	}
+	for (size_t i = 0; i < fExitCarveouts.size(); i++) {
+		if (moved) {
+			TunDevice::DeleteHostRoute(fExitCarveouts[i], fExitOrigGateway,
+				fExitOrigGatewayIface);
+		}
+		if (!TunDevice::HasHostRoute(fExitCarveouts[i], gateway, iface)
+				&& RouteTable::HasLink(iface.String())) {
+			TunDevice::AddHostRoute(fExitCarveouts[i], gateway, iface);
+		}
+	}
+	fExitOrigGateway = gateway;
+	fExitOrigGatewayIface = iface;
+	if (moved)
+		fCarrierRoutes.SetServerRoutes(fExitCarveouts, gateway, iface);
 }
 
 
