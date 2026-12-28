@@ -2,17 +2,19 @@ resource app_signature "application/x-vnd.VePro-SotoportegoServer";
 
 resource app_version {
 	major		= 0,
-	middle		= 3,
-	minor		= 1,
+	middle		= 4,
+	minor		= 0,
 	variety		= B_APPV_DEVELOPMENT,
 	internal	= 0,
 	short_info	= "Sotoportego Server",
 	long_info	= "Sotoportego VPN daemon for Haiku."
 };
 
-// B_BACKGROUND_APP keeps the daemon out of Deskbar / Twitcher; combined with
-// B_SINGLE_LAUNCH it runs at most once and stays invisible.
-resource app_flags B_SINGLE_LAUNCH | B_BACKGROUND_APP;
+// B_BACKGROUND_APP keeps the daemon out of Deskbar / Twitcher.
+// B_EXCLUSIVE_LAUNCH, not B_SINGLE_LAUNCH: that one only looks at the file, so
+// a second copy on the disk could start a second daemon, and the two would
+// change the same routes.
+resource app_flags B_EXCLUSIVE_LAUNCH | B_BACKGROUND_APP;
 
 // Same HVIF as the GUI so the family of binaries shares a single visual
 // identity in Tracker / Deskbar.

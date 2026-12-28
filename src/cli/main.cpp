@@ -16,9 +16,11 @@
  *   sotoportego_cli exit-node <peer|off>     route via a Tailscale exit node
  *                                            (peer name / tailnet IP / node key)
  */
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include <Application.h>
 #include <Message.h>
@@ -165,7 +167,25 @@ SotoportegoCLI::ReadyToRun()
 status_t
 SotoportegoCLI::_EnsureServer()
 {
+	// The daemon stays after us: with our output it would keep a pipe open,
+	// and "sotoportego_cli status | grep ..." would never end.
+	fflush(NULL);
+	int saved[3];
+	int null = open("/dev/null", O_RDWR | O_CLOEXEC);
+	for (int i = 0; i < 3; i++) {
+		saved[i] = fcntl(i, F_DUPFD_CLOEXEC, 3);
+		if (null >= 0 && saved[i] >= 0)
+			dup2(null, i);
+	}
 	status_t launch = be_roster->Launch(kServerSignature);
+	for (int i = 0; i < 3; i++) {
+		if (saved[i] >= 0) {
+			dup2(saved[i], i);
+			close(saved[i]);
+		}
+	}
+	if (null >= 0)
+		close(null);
 	if (launch != B_OK && launch != B_ALREADY_RUNNING) {
 		fprintf(stderr, "[cli] launch(%s) failed: %s\n", kServerSignature,
 			strerror(launch));
