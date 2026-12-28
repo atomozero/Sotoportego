@@ -4,6 +4,8 @@
  */
 #include "TunDevice.h"
 
+#include "RouteTable.h"
+
 #include <fcntl.h>
 #include <spawn.h>
 #include <stdio.h>
@@ -122,169 +124,28 @@ TunDevice::RunRoute(const char* const argv[])
 }
 
 
-static bool
-looks_like_ipv4(const BString& s)
-{
-	int dots = 0;
-	for (int32 i = 0; i < s.Length(); i++) {
-		char c = s.ByteAt(i);
-		if (c == '.')
-			dots++;
-		else if (c < '0' || c > '9')
-			return false;
-	}
-	return dots == 3;
-}
-
-
-// The flags column of `route`'s table: letters and dashes, e.g. "D-----" or
-// "--HL--".
-static bool
-is_flags_token(const BString& s)
-{
-	if (s.Length() == 0)
-		return false;
-	bool hasDash = false;
-	for (int32 i = 0; i < s.Length(); i++) {
-		char c = s.ByteAt(i);
-		if (c == '-')
-			hasDash = true;
-		else if (c < 'A' || c > 'Z')
-			return false;
-	}
-	return hasDash;
-}
-
-
-// One parsed line of `route`'s IPv4 table.
-struct RouteLine {
-	BString	destination;
-	BString	netmask;
-	BString	gateway;	// empty when the route has no next-hop
-	BString	iface;		// last column
-};
-
-
-// Parse `route`'s table. Haiku prints destination, netmask ("-" for a host
-// route), the next-hop ("-" when none), flags, and the interface as the last
-// column; the default route is destination 0.0.0.0 / netmask 0.0.0.0. Some
-// versions spell the destination "default" with no netmask column. Returns false when `route` couldn't run.
-static bool
-read_route_table(std::vector<RouteLine>& out)
-{
-	out.clear();
-	FILE* fp = popen("route", "r");
-	if (fp == NULL)
-		return false;
-
-	char line[512];
-	while (fgets(line, sizeof(line), fp) != NULL) {
-		BString tokens[16];
-		int count = 0;
-		char* save = NULL;
-		for (char* tok = strtok_r(line, " \t\r\n", &save);
-				tok != NULL && count < 16;
-				tok = strtok_r(NULL, " \t\r\n", &save)) {
-			tokens[count++] = tok;
-		}
-
-		RouteLine route;
-		int first;
-		if (count >= 2 && tokens[0] == "default") {
-			route.destination = "0.0.0.0";
-			route.netmask = "0.0.0.0";
-			first = 1;
-		} else if (count >= 3 && looks_like_ipv4(tokens[0])
-				&& (looks_like_ipv4(tokens[1]) || tokens[1] == "-")) {
-			route.destination = tokens[0];
-			route.netmask = tokens[1];
-			first = 2;
-			// Haiku prints a host route's netmask as "-" and marks it with
-			// an H in the flags column:
-			//   185.1.2.3               -        10.0.2.2 G-H--- iface
-			if (route.netmask == "-") {
-				for (int i = 2; i < count - 1; i++) {
-					if (is_flags_token(tokens[i])
-							&& tokens[i].FindFirst('H') >= 0) {
-						route.netmask = "255.255.255.255";
-						break;
-					}
-				}
-			}
-		} else
-			continue;
-
-		route.iface = tokens[count - 1];
-		for (int i = first; i < count - 1; i++) {
-			if (looks_like_ipv4(tokens[i]) && tokens[i] != "0.0.0.0") {
-				route.gateway = tokens[i];
-				break;
-			}
-		}
-		out.push_back(route);
-	}
-	int status = pclose(fp);
-	// popen() itself succeeds even when the shell can't find `route`; a 127
-	// exit is the "command not found" signal.
-	if (WIFEXITED(status) && WEXITSTATUS(status) == 127)
-		return false;
-	return true;
-}
-
-
-bool
-TunDevice::ListDefaultRoutes(std::vector<DefaultRoute>& outRoutes)
-{
-	outRoutes.clear();
-	std::vector<RouteLine> table;
-	if (!read_route_table(table))
-		return false;
-	for (size_t i = 0; i < table.size(); i++) {
-		if (table[i].destination != "0.0.0.0" || table[i].netmask != "0.0.0.0")
-			continue;
-		DefaultRoute route;
-		route.gateway = table[i].gateway;
-		route.iface = table[i].iface;
-		outRoutes.push_back(route);
-	}
-	return true;
-}
-
-
 bool
 TunDevice::ListDefaultRoutes(std::vector<DefaultRoute>& outRoutes, bool ipv4,
 	bool ipv6)
 {
 	outRoutes.clear();
-	if (ipv4 && !ListDefaultRoutes(outRoutes))
-		return false;
-	if (!ipv6)
-		return true;
-
-	// The IPv6 table has no netmask column:
-	//   ::/0        fe80::2 D----- /dev/net/virtio/0
-	FILE* fp = popen("route list inet6 2>/dev/null", "r");
-	if (fp == NULL)
-		return false;
-	char line[512];
-	while (fgets(line, sizeof(line), fp) != NULL) {
-		char destination[128];
-		char gateway[128];
-		char flags[32];
-		char iface[128];
-		if (sscanf(line, "%127s %127s %31s %127s", destination, gateway, flags,
-				iface) != 4 || strcmp(destination, "::/0") != 0) {
+	for (int family = 0; family < 2; family++) {
+		if (family == 0 ? !ipv4 : !ipv6)
 			continue;
+		std::vector<RouteTable::Route> table;
+		if (!RouteTable::Read(family == 1, table))
+			return false;
+		for (size_t i = 0; i < table.size(); i++) {
+			if (!table[i].isDefault)
+				continue;
+			DefaultRoute route;
+			route.gateway = table[i].gateway;
+			route.iface = table[i].iface;
+			route.ipv6 = table[i].ipv6;
+			outRoutes.push_back(route);
 		}
-		DefaultRoute route;
-		if (strcmp(gateway, "-") != 0)
-			route.gateway = gateway;
-		route.iface = iface;
-		route.ipv6 = true;
-		outRoutes.push_back(route);
 	}
-	int status = pclose(fp);
-	return !WIFEXITED(status) || WEXITSTATUS(status) != 127;
+	return true;
 }
 
 
@@ -328,18 +189,40 @@ TunDevice::DeleteDefaultRoute(const DefaultRoute& route)
 }
 
 
-bool
-TunDevice::HasHostRoute(const BString& dest, bool* known)
+void
+TunDevice::AddHostRoute(const BString& address, const BString& gateway,
+	const BString& iface)
 {
-	std::vector<RouteLine> table;
-	bool ok = read_route_table(table);
-	if (known != NULL)
-		*known = ok;
-	if (!ok)
+	const char* const argv[] = {
+		"route", "add", iface.String(), "inet", address.String(), "gw",
+		gateway.String(), "netmask", "255.255.255.255", NULL
+	};
+	RunRoute(argv);
+}
+
+
+void
+TunDevice::DeleteHostRoute(const BString& address, const BString& gateway,
+	const BString& iface)
+{
+	const char* const argv[] = {
+		"route", "delete", iface.String(), "inet", address.String(), "gw",
+		gateway.String(), "netmask", "255.255.255.255", NULL
+	};
+	RunRoute(argv);
+}
+
+
+bool
+TunDevice::HasHostRoute(const BString& address, const BString& gateway,
+	const BString& iface)
+{
+	std::vector<RouteTable::Route> table;
+	if (!RouteTable::Read(false, table))
 		return false;
 	for (size_t i = 0; i < table.size(); i++) {
-		if (table[i].destination == dest
-				&& table[i].netmask == "255.255.255.255") {
+		if (table[i].isHost && table[i].destination == address
+				&& table[i].gateway == gateway && table[i].iface == iface) {
 			return true;
 		}
 	}
@@ -352,7 +235,7 @@ TunDevice::DefaultGateway(BString& gateway, BString& iface)
 {
 	// The first default route that has a next-hop and isn't a tunnel's.
 	std::vector<DefaultRoute> routes;
-	if (!ListDefaultRoutes(routes))
+	if (!ListDefaultRoutes(routes, true, false))
 		return false;
 	for (size_t i = 0; i < routes.size(); i++) {
 		if (routes[i].gateway.Length() > 0

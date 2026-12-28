@@ -15,6 +15,8 @@
 #include <vector>
 
 #include "CarrierRoutes.h"
+#include "OpenVPNDns.h"
+#include "TunnelDns.h"
 #include "OpenVPNManagement.h"
 #include "TunDevice.h"
 #include "VPNBackend.h"
@@ -132,13 +134,13 @@ private:
 	// interface holds one. `known` is set false when the table could not
 	// be read at all (then the answer is meaningless).
 			bool				_RoutesLookRight(bool* known = NULL) const;
-	// True when the VPN server's /32 pin is known to be missing from the
-	// table (false when it is there or the table can't tell).
-			bool				_PinMissing();
-			void				_RememberRemovedDefault(
-									const TunDevice::DefaultRoute& route,
-									const BString& origGateway,
-									const BString& origGatewayIface);
+	// Keeps openvpn's own packets out of the tunnel: routes the VPN server
+	// through a network that is connected. Cheap when that is already so.
+			void				_PinServer(const BString& serverIP);
+			bool				_ServerPinned() const;
+	// Sends the name lookups to the DNS servers of the VPN.
+			void				_ApplyDns();
+			void				_RemoveDnsRoutes();
 
 	// CONNECTED arrived but the routes could not be put in place yet (most
 	// often: the PUSH_REPLY log line with the tunnel peer has not been read
@@ -150,8 +152,9 @@ private:
 			void				_StopRouteRetry();
 			void				_HandleRouteRetry();
 			void				_ReportConnected();
-	// While CONNECTED, re-check the routing table periodically and repair
-	// it if the tunnel no longer owns the default route.
+	// Re-check the routing table all the time and repair it if the tunnel no
+	// longer owns the default route. Also while openvpn reconnects by itself:
+	// the routes stay, and nothing leaves until the tunnel is back.
 			void				_StartRouteWatch();
 			void				_StopRouteWatch();
 			void				_HandleRouteWatch();
@@ -234,10 +237,13 @@ private:
 	// The tunnel address still has to be assigned (the tunnel peer was not
 	// known yet when CONNECTED arrived); the route retry picks it up.
 			bool				fTunAddressPending;
-	// Set once `route add` refuses a pin the table seemed to lack: this
-	// Haiku's `route` output is then not parseable for host routes, so the
-	// pin is no longer checked (but still installed as before).
-			bool				fPinCheckUnreliable;
+	// How many looks of the watchdog to leave out.
+			int32				fRouteWatchPause;
+			int32				fRouteRepairFailures;
+	// Written by the log reader as well, behind fScanLock.
+			OpenVPNDns			fDns;
+			TunnelDns::ServerList fDnsServers;	// that are in use
+			BString				fDnsRoutesPeer;
 	// Carrier default routes we removed other than the one openvpn reported
 	// (a second interface, a gateway that changed on a DHCP renew), so
 	// _RemoveRoutes can put them back when the session ends.

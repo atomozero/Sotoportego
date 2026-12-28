@@ -12,6 +12,7 @@
 #include <String.h>
 
 #include "CarrierRoutes.h"
+#include "TunnelDns.h"
 #include "VPNBackend.h"
 #include "WireGuardConfigParser.h"
 
@@ -98,19 +99,13 @@ private:
 			bool				_InstallRoutes();
 			void				_RemoveRoutes();
 			void				_PinEndpoint(bool add);
+			bool				_EndpointPinned() const;
 			bool				_RoutesLookRight() const;
 			bool				_RepairRoutes();
 	// Something else can put a default route back at any time.
 			void				_StartRouteWatch();
 			void				_HandleRouteWatch();
 			void				_Fail(const char* detail);
-
-	// Point the system resolver at the tunnel's DNS for a full tunnel, and
-	// restore it on teardown. The original resolv.conf is moved aside so a
-	// crash can't leave name resolution stuck on a dead tunnel (recovered at
-	// startup by RecoverIfCrashed).
-			void				_ApplyDns();
-			void				_RestoreDns();
 
 	// Reader thread: handshake, then tun<->UDP forwarding until stopped.
 			void				_StartReader();
@@ -157,6 +152,8 @@ private:
 			bool				fBlockIPv6;
 			CarrierRoutes		fCarrierRoutes;
 			int32				fRouteRepairFailures;
+			int32				fRouteWatchPause;
+			TunnelDns::ServerList fDnsServers;	// of a full tunnel
 			BString				fFailure;		// why _Fail() ended the session
 			BString				fOrigGateway;
 			BString				fOrigGatewayIface;

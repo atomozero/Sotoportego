@@ -29,6 +29,7 @@ SRCS = \
 	../backend/OpenVPNManagement.cpp \
 	../backend/TunDevice.cpp \
 	../backend/CarrierRoutes.cpp \
+	../backend/TunnelDns.cpp \
 	../backend/WireGuardBackend.cpp \
 	../backend/WireGuardCrypto.cpp \
 	../backend/tailscale/TailscaleBackend.cpp \
@@ -59,6 +60,8 @@ SRCS = \
 	../backend/tailscale/TSBackoff.cpp \
 	../backend/tailscale/TSRoutes.cpp \
 	../common/OpenVPNConfigParser.cpp \
+	../common/OpenVPNDns.cpp \
+	../common/RouteTable.cpp \
 	../common/WireGuardConfigParser.cpp \
 	../common/WireGuardRoutes.cpp \
 	../common/CountryCentroids.cpp \

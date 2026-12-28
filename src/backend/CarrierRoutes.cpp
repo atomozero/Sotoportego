@@ -15,6 +15,8 @@
 #include <Message.h>
 #include <OS.h>
 
+#include "RouteTable.h"
+
 
 // The boot time changes a bit when the clock is set.
 static const bigtime_t kBootTimeTolerance = 120LL * 1000000;
@@ -51,7 +53,10 @@ boot_time()
 
 CarrierRoutes::CarrierRoutes()
 	:
-	fRemoved()
+	fRemoved(),
+	fServerAddresses(),
+	fServerGateway(),
+	fServerIface()
 {
 }
 
@@ -92,11 +97,14 @@ CarrierRoutes::Remove(bool ipv4, bool ipv6)
 
 
 void
-CarrierRoutes::Remember(const TunDevice::DefaultRoute& route)
+CarrierRoutes::SetServerRoutes(const std::vector<BString>& addresses,
+	const BString& gateway, const BString& iface)
 {
-	RouteList routes;
-	routes.push_back(route);
-	_Remember(routes);
+	fServerAddresses = addresses;
+	fServerGateway = gateway;
+	fServerIface = iface;
+	if (!fRemoved.empty())
+		_Save();
 }
 
 
@@ -107,6 +115,7 @@ CarrierRoutes::Restore()
 		return;
 	_PutBack(fRemoved);
 	fRemoved.clear();
+	fServerAddresses.clear();
 
 	BPath path;
 	if (_FilePath(path) == B_OK)
@@ -115,16 +124,25 @@ CarrierRoutes::Restore()
 
 
 bool
-CarrierRoutes::Gateway(BString& gateway, BString& iface) const
+CarrierRoutes::UpdateGateway(BString& gateway, BString& iface) const
 {
+	const TunDevice::DefaultRoute* other = NULL;
 	for (size_t i = 0; i < fRemoved.size(); i++) {
-		if (!fRemoved[i].ipv6 && fRemoved[i].gateway.Length() > 0) {
-			gateway = fRemoved[i].gateway;
-			iface = fRemoved[i].iface;
-			return true;
+		const TunDevice::DefaultRoute& route = fRemoved[i];
+		if (route.ipv6 || route.gateway.Length() == 0
+				|| !RouteTable::HasLink(route.iface.String())) {
+			continue;
 		}
+		if (route.gateway == gateway && route.iface == iface)
+			return false;
+		if (other == NULL)
+			other = &route;
 	}
-	return false;
+	if (other == NULL)
+		return false;
+	gateway = other->gateway;
+	iface = other->iface;
+	return true;
 }
 
 
@@ -147,8 +165,13 @@ CarrierRoutes::RecoverIfCrashed()
 		RouteList table;
 		if (TunDevice::ListDefaultRoutes(table, true, true)) {
 			for (size_t i = 0; i < table.size(); i++) {
-				if (TunDevice::IsTunInterface(table[i].iface))
-					TunDevice::DeleteDefaultRoute(table[i]);
+				if (!TunDevice::IsTunInterface(table[i].iface))
+					continue;
+				TunDevice::DeleteDefaultRoute(table[i]);
+				const char* const argv[] = {
+					"ifconfig", "--delete", table[i].iface.String(), NULL
+				};
+				TunDevice::RunIfconfig(argv, true);
 			}
 		}
 
@@ -162,6 +185,16 @@ CarrierRoutes::RecoverIfCrashed()
 		printf("[routes] putting back %d default route(s) of a session that "
 			"crashed\n", (int)routes.size());
 		_PutBack(routes);
+
+		BString address, gateway, iface;
+		if (record.FindString("serverGateway", &gateway) == B_OK
+				&& record.FindString("serverIface", &iface) == B_OK) {
+			for (int32 i = 0; record.FindString("serverAddress", i, &address)
+					== B_OK; i++) {
+				if (TunDevice::HasHostRoute(address, gateway, iface))
+					TunDevice::DeleteHostRoute(address, gateway, iface);
+			}
+		}
 	}
 	// Otherwise the computer was restarted since: the network was configured
 	// from scratch, and the old routes may belong to another place.
@@ -209,6 +242,12 @@ CarrierRoutes::_Save() const
 		record.AddString("iface", fRemoved[i].iface);
 		record.AddString("gateway", fRemoved[i].gateway);
 		record.AddBool("ipv6", fRemoved[i].ipv6);
+	}
+	for (size_t i = 0; i < fServerAddresses.size(); i++)
+		record.AddString("serverAddress", fServerAddresses[i]);
+	if (!fServerAddresses.empty()) {
+		record.AddString("serverGateway", fServerGateway);
+		record.AddString("serverIface", fServerIface);
 	}
 	BFile file(path.Path(), B_WRITE_ONLY | B_CREATE_FILE | B_ERASE_FILE);
 	status_t status = file.InitCheck();

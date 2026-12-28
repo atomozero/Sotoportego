@@ -20,7 +20,7 @@
 // A machine can have several of them: one per network connection, and one for
 // IPv6, which Haiku's tun can't carry. Each one left in the table is a way
 // around the tunnel, and DHCP or a router advertisement can put one back at
-// any time, so the owner has to call Remove() again every few seconds.
+// any time, so the owner has to call Remove() again and again.
 //
 // What was taken out is also kept in a file, written before the table is
 // changed: after a crash of the daemon RecoverIfCrashed() puts it back.
@@ -33,15 +33,21 @@ public:
 	// table can't be read.
 			bool				Remove(bool ipv4, bool ipv6);
 
-	// Adds `route` to what Restore() puts back, without touching the table.
-			void				Remember(const TunDevice::DefaultRoute& route);
+	// Notes the route that keeps the VPN server outside of the tunnel, so that
+	// it goes away as well after a crash.
+			void				SetServerRoutes(
+									const std::vector<BString>& addresses,
+									const BString& gateway,
+									const BString& iface);
 
 	// Puts everything back that was taken out.
 			void				Restore();
 
-	// The IPv4 gateway of the carrier: the first one taken out. Returns false
-	// when there is none.
-			bool				Gateway(BString& gateway, BString& iface) const;
+	// Finds the gateway to reach the VPN server through. The given one is kept
+	// for as long as its network is connected. When another one has to be
+	// used, it replaces the given one and the result is true.
+			bool				UpdateGateway(BString& gateway,
+									BString& iface) const;
 
 	// Undoes what a previous daemon left behind when it died.
 	static	void				RecoverIfCrashed();
@@ -55,6 +61,9 @@ private:
 	static	status_t			_FilePath(BPath& path);
 
 			RouteList			fRemoved;
+			std::vector<BString>	fServerAddresses;
+			BString				fServerGateway;
+			BString				fServerIface;
 };
 
 
