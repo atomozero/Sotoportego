@@ -781,6 +781,13 @@ MainWindow::_BeginConnectFlow()
 	if (fKeyringPending)
 		return;
 
+	// All the keys of WireGuard are in its config: there is nothing to ask.
+	if (selected->fBackendType == VPN_BACKEND_WIREGUARD) {
+		fLastUsedStoredCredentials = false;
+		_SendConnectWith(NULL, NULL);
+		return;
+	}
+
 	// Look up the profile's saved secret off this thread -- the keystore can
 	// block on Haiku's keyring-access prompt -- and carry on in
 	// _HandleKeyringResult. Tailscale never uses a username/password: its
