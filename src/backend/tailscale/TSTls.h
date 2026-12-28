@@ -81,6 +81,8 @@ private:
 			bool				fInsecure;
 			BString				fLastError;
 			BLocker				fIoLock;	// serialises SSL_read / SSL_write
+			int					fReadTimeout;	// seconds
+			volatile bool		fShutdown;
 };
 
 

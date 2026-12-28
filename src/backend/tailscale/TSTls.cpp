@@ -6,6 +6,7 @@
 
 #include <errno.h>
 #include <netdb.h>
+#include <poll.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -31,7 +32,9 @@ TlsClient::TlsClient()
 	fSsl(NULL),
 	fInsecure(false),
 	fLastError(""),
-	fIoLock("ts tls io")
+	fIoLock("ts tls io"),
+	fReadTimeout(30),
+	fShutdown(false)
 {
 }
 
@@ -89,6 +92,8 @@ TlsClient::Connect(const char* host, uint16 port)
 		return B_ERROR;
 	}
 	fSocket = sock;
+	fShutdown = false;
+	fReadTimeout = 30;
 
 	// A receive timeout so blocking reads (control long-poll, DERP) can never
 	// hang forever on a silently dead peer; callers treat a timeout as a
@@ -108,6 +113,8 @@ TlsClient::Connect(const char* host, uint16 port)
 	fCtx = ctx;
 
 	SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION);
+	// Read() waits for more by itself, without the lock.
+	SSL_CTX_clear_mode(ctx, SSL_MODE_AUTO_RETRY);
 	if (fInsecure) {
 		SSL_CTX_set_verify(ctx, SSL_VERIFY_NONE, NULL);
 	} else {
@@ -149,6 +156,7 @@ TlsClient::SetReadTimeout(int seconds)
 {
 	if (fSocket < 0)
 		return;
+	fReadTimeout = seconds;
 	struct timeval tv;
 	tv.tv_sec = seconds;
 	tv.tv_usec = 0;
@@ -174,35 +182,65 @@ TlsClient::Write(const void* buf, size_t len)
 ssize_t
 TlsClient::Read(void* buf, size_t len)
 {
-	if (fSsl == NULL)
-		return -1;
-	BAutolock lock(fIoLock);
-	int n = SSL_read((SSL*)fSsl, buf, (int)len);
-	if (n > 0)
-		return n;
-
-	// Distinguish a clean shutdown (return 0) from a real error (-1) and from a
-	// receive timeout (-2). The SO_RCVTIMEO on the socket makes a quiet-but-
-	// alive stream (e.g. the map long-poll between keepalives) surface here;
-	// callers that long-poll retry on -2 instead of tearing the session down.
-	int err = SSL_get_error((SSL*)fSsl, n);
-	if (err == SSL_ERROR_ZERO_RETURN)
-		return 0;
-	// SO_RCVTIMEO expiry shows up as WANT_READ (OpenSSL saw EAGAIN) or as
-	// SSL_ERROR_SYSCALL with errno EAGAIN/EWOULDBLOCK/ETIMEDOUT.
-	if (err == SSL_ERROR_WANT_READ || err == SSL_ERROR_WANT_WRITE)
-		return -2;
-	if (err == SSL_ERROR_SYSCALL) {
-		// A transport-level EOF (peer closed after sending, common with
-		// Connection: close) surfaces as SSL_ERROR_SYSCALL with errno 0; treat
-		// it as EOF rather than an error so read-to-end works.
-		if (errno == 0)
+	// Wait for data without the lock: a write from another thread must not have
+	// to wait until the peer sends something.
+	bigtime_t deadline = system_time() + fReadTimeout * 1000000LL;
+	while (true) {
+		fIoLock.Lock();
+		bool buffered = fSsl != NULL && SSL_pending((SSL*)fSsl) > 0;
+		bool connected = fSsl != NULL;
+		fIoLock.Unlock();
+		if (!connected)
+			return -1;
+		if (fShutdown)
 			return 0;
-		if (errno == EAGAIN || errno == EWOULDBLOCK || errno == ETIMEDOUT)
-			return -2;
+
+		if (!buffered) {
+			bigtime_t left = deadline - system_time();
+			if (left <= 0)
+				return -2;
+			struct pollfd wait;
+			wait.fd = fSocket;
+			wait.events = POLLIN;
+			wait.revents = 0;
+			// In slices, to notice Shutdown() in any case.
+			int ready = poll(&wait, 1,
+				(int)(left < 500000 ? left / 1000 + 1 : 500));
+			if (ready == 0 || (ready < 0 && errno == EINTR))
+				continue;
+			if (ready < 0) {
+				_SetError("poll");
+				return -1;
+			}
+		}
+
+		BAutolock lock(fIoLock);
+		int n = SSL_read((SSL*)fSsl, buf, (int)len);
+		if (n > 0)
+			return n;
+
+		// Distinguish a clean shutdown (return 0) from a real error (-1) and
+		// from a receive timeout (-2, above). A quiet-but-alive stream (e.g.
+		// the map long-poll between keepalives) times out; callers that
+		// long-poll retry on -2 instead of tearing the session down.
+		int err = SSL_get_error((SSL*)fSsl, n);
+		if (err == SSL_ERROR_ZERO_RETURN)
+			return 0;
+		// Only a part of a record, or one without data for us.
+		if (err == SSL_ERROR_WANT_READ || err == SSL_ERROR_WANT_WRITE)
+			continue;
+		if (err == SSL_ERROR_SYSCALL) {
+			// A transport-level EOF (peer closed after sending, common with
+			// Connection: close) surfaces as SSL_ERROR_SYSCALL with errno 0;
+			// treat it as EOF rather than an error so read-to-end works.
+			if (errno == 0)
+				return 0;
+			if (errno == EAGAIN || errno == EWOULDBLOCK || errno == ETIMEDOUT)
+				continue;
+		}
+		_SetError("SSL_read");
+		return -1;
 	}
-	_SetError("SSL_read");
-	return -1;
 }
 
 
@@ -212,6 +250,7 @@ TlsClient::Shutdown()
 	// Socket-level only: unblocks a peer thread stuck in SSL_read (recv returns)
 	// so it can exit before Close() frees the SSL. Safe to call concurrently
 	// with SSL_read since it touches the fd, not the SSL object.
+	fShutdown = true;
 	if (fSocket >= 0)
 		shutdown(fSocket, SHUT_RDWR);
 }
