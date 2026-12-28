@@ -461,6 +461,31 @@ WireGuardBackend::_OpenUdpSocket()
 }
 
 
+// The kernel gave the socket the address of the network it was connected over.
+// When that is another network now, the answers would go to the old address.
+void
+WireGuardBackend::_RenewUdpSocket()
+{
+	int fd = socket(AF_INET, SOCK_DGRAM, 0);
+	if (fd < 0)
+		return;
+
+	struct sockaddr_in addr;
+	memset(&addr, 0, sizeof(addr));
+	addr.sin_family = AF_INET;
+	addr.sin_port = htons(fConfig.peer.endpointPort);
+	addr.sin_addr.s_addr = inet_addr(fEndpointIP.String());
+
+	// The transport thread uses the descriptor meanwhile: it keeps its number.
+	if (connect(fd, (struct sockaddr*)&addr, sizeof(addr)) == 0
+			&& fcntl(fd, F_SETFL, fcntl(fUdpSocket, F_GETFL, 0)) == 0
+			&& dup2(fd, fUdpSocket) >= 0) {
+		fcntl(fUdpSocket, F_SETFD, FD_CLOEXEC);
+	}
+	close(fd);
+}
+
+
 bool
 WireGuardBackend::_OpenTunFd()
 {
@@ -944,9 +969,14 @@ WireGuardBackend::_RepairRoutes()
 			}
 			fOrigGateway = gateway;
 			fOrigGatewayIface = iface;
+			printf("[WireGuard] the network changed: now through %s on %s\n",
+				gateway.String(), iface.String());
+		}
+		if (!_EndpointPinned()) {
 			_PinEndpoint(true);
-		} else if (!_EndpointPinned())
-			_PinEndpoint(true);
+			if (_EndpointPinned())
+				_RenewUdpSocket();
+		}
 	}
 
 	if (_RoutesLookRight())

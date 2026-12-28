@@ -57,8 +57,12 @@ static const int32 kRouteRepairAttempts		= 8;
 // How many looks to leave out when the server has no route (2 seconds): the
 // network is probably reconnecting.
 static const int32 kRouteWatchPause			= 8;
+// How long openvpn may look a server up while it reconnects.
+static const bigtime_t kResolveTimeout		= 10000000;
 // openvpn told us which server it is trying now.
 static const uint32 kMsgServerAddress		= 'oSrv';
+// openvpn looks a server up now.
+static const uint32 kMsgServerLookup		= 'oLup';
 
 // Reader buffer size; openvpn lines are short.
 static const size_t kReaderBufferSize	= 2048;
@@ -130,6 +134,27 @@ read_text_file(const char* path)
 }
 
 
+static int32
+count_servers(const std::string& profile)
+{
+	int32 count = 0;
+	size_t start = 0;
+	while (start < profile.length()) {
+		size_t end = profile.find('\n', start);
+		if (end == std::string::npos)
+			end = profile.length();
+		size_t word = profile.find_first_not_of(" \t", start);
+		if (word < end && profile.compare(word, 6, "remote") == 0
+				&& word + 6 < end
+				&& (profile[word + 6] == ' ' || profile[word + 6] == '\t')) {
+			count++;
+		}
+		start = end + 1;
+	}
+	return count;
+}
+
+
 // The address in a line like "UDPv4 link remote: [AF_INET]185.1.2.3:1194", or
 // nothing.
 static std::string
@@ -182,6 +207,8 @@ OpenVPNBackend::OpenVPNBackend()
 	fTunAddressPending(false),
 	fRouteWatchPause(0),
 	fRouteRepairFailures(0),
+	fServerCount(0),
+	fResolvingSince(0),
 	fDns(),
 	fDnsServers()
 {
@@ -219,8 +246,11 @@ OpenVPNBackend::Connect(const VPNProfile& profile)
 	fStopRequested = false;
 	{
 		BAutolock guard(fScanLock);
+		std::string text = read_text_file(profile.fConfigPath.String());
 		fDns.Clear();
-		fDns.ScanProfile(read_text_file(profile.fConfigPath.String()));
+		fDns.ScanProfile(text);
+		fServerCount = count_servers(text);
+		fResolvingSince = 0;
 	}
 
 	// Take ownership of the "we're connecting" status BEFORE we do any
@@ -395,11 +425,17 @@ OpenVPNBackend::MessageReceived(BMessage* message)
 			_HandleRouteWatch();
 			break;
 
+		case kMsgServerLookup:
+			if (fRoutesInstalled && fResolvingSince == 0)
+				fResolvingSince = system_time();
+			break;
+
 		case kMsgServerAddress:
 		{
 			// While our routes are in place, a server without its own route
 			// would only be reachable through the tunnel that is down.
 			const char* address = NULL;
+			fResolvingSince = 0;
 			if (fRoutesInstalled && !fStopRequested
 					&& message->FindString("address", &address) == B_OK) {
 				_PinServer(address);
@@ -554,9 +590,11 @@ OpenVPNBackend::_SpawnOpenVPN(const VPNProfile& profile)
 		// the restart window fail-closed.
 		(char*)"--persist-tun",
 		// While openvpn reconnects, the names are still looked up in the
-		// tunnel that is down. Look all servers up before it starts.
-		(char*)"--preresolve",
+		// tunnel that is down. Look the server up before it starts. Not with
+		// more than one: openvpn would wait forever for a name that doesn't
+		// exist any more instead of trying the next one.
 		(char*)"--verb", (char*)"3",
+		(char*)(fServerCount == 1 ? "--preresolve" : NULL),
 		NULL
 	};
 
@@ -1237,6 +1275,11 @@ OpenVPNBackend::_ScanLogLine(const std::string& line)
 	fDns.ScanLogLine(line);
 
 	std::string server = server_address(line);
+	// Taken from the log: the management socket only gets it after the lookup.
+	if (line.find(">STATE:") != std::string::npos
+			&& line.find(",RESOLVE,") != std::string::npos) {
+		BMessenger(this).SendMessage(kMsgServerLookup);
+	}
 	if (!server.empty()) {
 		BMessage message(kMsgServerAddress);
 		message.AddString("address", server.c_str());
@@ -1674,6 +1717,17 @@ OpenVPNBackend::_HandleRouteWatch()
 	if (fState != VPN_STATE_CONNECTED) {
 		// openvpn is reconnecting by itself. Nothing may leave meanwhile but
 		// its own packets; the next CONNECTED checks the rest.
+		if (fResolvingSince > 0 && fPid > 0
+				&& system_time() - fResolvingSince > kResolveTimeout) {
+			// The name can't be looked up through the tunnel that is down, and
+			// each try takes a minute. Only a new session helps. openvpn waits
+			// for the answer and wouldn't react to SIGTERM.
+			fprintf(stderr, "[OpenVPN] the server can't be looked up; starting "
+				"again\n");
+			fResolvingSince = 0;
+			kill(fPid, SIGKILL);
+			return;
+		}
 		fCarrierRoutes.Remove(true, true);
 		if (!_ServerPinned()) {
 			_PinServer(fInstalledServerIP);
@@ -1898,6 +1952,14 @@ OpenVPNBackend::RecoverIfCrashed()
 		tunIface.String(), tunPeer.String(), origGateway.String(),
 		origGatewayIface.String(), serverIP.String());
 	_ApplyRestore(tunIface, tunPeer, origGateway, origGatewayIface, serverIP);
+	// With it go the routes to the DNS servers of the VPN, whose addresses may
+	// also exist in the local network.
+	if (TunDevice::IsTunInterface(tunIface)) {
+		const char* const argv[] = {
+			"ifconfig", "--delete", tunIface.String(), NULL
+		};
+		TunDevice::RunIfconfig(argv, true);
+	}
 	if (!record.HasBool("defaultsInCarrierRoutes")
 			&& origGateway.Length() > 0 && !RouteTable::HasDefault()) {
 		TunDevice::DefaultRoute route;

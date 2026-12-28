@@ -240,6 +240,10 @@ private:
 	// How many looks of the watchdog to leave out.
 			int32				fRouteWatchPause;
 			int32				fRouteRepairFailures;
+	// The "remote" lines of the profile.
+			int32				fServerCount;
+	// Since when openvpn looks a server up while our routes are in place.
+			bigtime_t			fResolvingSince;
 	// Written by the log reader as well, behind fScanLock.
 			OpenVPNDns			fDns;
 			TunnelDns::ServerList fDnsServers;	// that are in use

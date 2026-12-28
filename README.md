@@ -132,10 +132,10 @@ What is not covered:
   and with a Tailscale exit node, your own DNS servers stay in use: if they are
   in the local network, they see the names you look up. Sotoportego doesn't
   pick a server for you; for OpenVPN and WireGuard it says so when it connects.
-* A route that comes back stays for up to about a quarter of a second.
-* There is no kill switch. While OpenVPN reconnects by itself nothing leaves
-  around the tunnel, but when a connection ends and Sotoportego starts a new
-  one, traffic leaves the normal way in between.
+* A route that comes back stays for a moment, usually less than half a second.
+* There is no kill switch. While OpenVPN reconnects by itself the default
+  routes stay out of the table, but when a connection ends and Sotoportego
+  starts a new one, traffic leaves the normal way in between.
 
 ### Tailscale *(experimental)*
 

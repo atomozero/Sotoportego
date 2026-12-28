@@ -71,6 +71,7 @@ private:
 			bool				_BringUpTun();
 	// Bind a UDP socket toward the [Peer] Endpoint.
 			bool				_OpenUdpSocket();
+			void				_RenewUdpSocket();
 	// Open the /dev/tun/N node for reading/writing IP packets.
 			bool				_OpenTunFd();
 	// Run the Noise IK handshake. Returns true once transport keys are set.
