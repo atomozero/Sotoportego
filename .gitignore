@@ -32,3 +32,4 @@ obj-*/
 
 # Release archives produced by the manual packaging step.
 /dist/
+src/common/tests/wireguard_routes_test

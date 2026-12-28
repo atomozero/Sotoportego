@@ -16,7 +16,7 @@
 struct AllowedRoute {
 	BString	net;			// network address, e.g. "10.2.0.0" or "0.0.0.0"
 	BString	mask;			// dotted netmask, e.g. "255.255.255.0"
-	bool	isDefault;		// 0.0.0.0/0 -- the full-tunnel catch-all
+	bool	isDefault;		// 0.0.0.0/0, or both halves of it -- a full tunnel
 };
 
 

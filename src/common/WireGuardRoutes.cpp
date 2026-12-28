@@ -7,10 +7,25 @@
 #include <stdlib.h>
 
 
+static void
+add_route(std::vector<AllowedRoute>& routes, const BString& net, int prefix)
+{
+	uint32 m = (prefix == 0) ? 0 : (0xFFFFFFFFu << (32 - prefix));
+	AllowedRoute c;
+	c.net = net;
+	c.mask.SetToFormat("%u.%u.%u.%u", (m >> 24) & 0xFF, (m >> 16) & 0xFF,
+		(m >> 8) & 0xFF, m & 0xFF);
+	c.isDefault = prefix == 0;
+	routes.push_back(c);
+}
+
+
 void
 WireGuardRoutes::ParseAllowedIPs(const BString& allowed,
 	std::vector<AllowedRoute>& outV4, std::vector<BString>& skippedV6)
 {
+	bool lowerHalf = false;
+	bool upperHalf = false;
 	int32 start = 0;
 	while (start <= allowed.Length()) {
 		int32 comma = allowed.FindFirst(',', start);
@@ -41,12 +56,31 @@ WireGuardRoutes::ParseAllowedIPs(const BString& allowed,
 		if (net.Length() == 0 || prefix < 0 || prefix > 32)
 			continue;
 
-		uint32 m = (prefix == 0) ? 0 : (0xFFFFFFFFu << (32 - prefix));
-		AllowedRoute c;
-		c.net = net;
-		c.mask.SetToFormat("%u.%u.%u.%u", (m >> 24) & 0xFF, (m >> 16) & 0xFF,
-			(m >> 8) & 0xFF, m & 0xFF);
-		c.isDefault = (net == "0.0.0.0" && prefix == 0);
-		outV4.push_back(c);
+		if (prefix == 0)
+			net = "0.0.0.0";
+		if (net == "0.0.0.0" && prefix == 1)
+			lowerHalf = true;
+		if (net == "128.0.0.0" && prefix == 1)
+			upperHalf = true;
+
+		if (net == "0.0.0.0" && prefix > 0) {
+			// Haiku's `route` takes every route to 0.0.0.0 for the default
+			// one, whatever its netmask. Cover the same range with networks
+			// that begin elsewhere; only 0.0.0.0/8 is left out, and nobody
+			// can have an address in there.
+			for (int p = 8; p > prefix; p--) {
+				BString part;
+				part.SetToFormat("%u.0.0.0", 1u << (8 - p));
+				add_route(outV4, part, p);
+			}
+			continue;
+		}
+		add_route(outV4, net, prefix);
+	}
+
+	// "0.0.0.0/1, 128.0.0.0/1" is another way to ask for everything.
+	if (lowerHalf && upperHalf) {
+		outV4.clear();
+		add_route(outV4, "0.0.0.0", 0);
 	}
 }
