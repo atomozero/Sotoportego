@@ -3,6 +3,7 @@
  * Distributed under the terms of the MIT License.
  */
 #include "TSTls.h"
+#include "Resolver.h"
 
 #include <errno.h>
 #include <netdb.h>
@@ -70,6 +71,7 @@ TlsClient::Connect(const char* host, uint16 port)
 	hints.ai_socktype = SOCK_STREAM;
 
 	struct addrinfo* results = NULL;
+	refresh_resolver();
 	if (getaddrinfo(host, portStr, &hints, &results) != 0 || results == NULL) {
 		fLastError = "DNS resolution failed";
 		return B_NAME_NOT_FOUND;

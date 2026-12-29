@@ -63,13 +63,14 @@ cp "$GUI"    "$STAGE/apps/Sotoportego/Sotoportego"
 cp "$SERVER" "$STAGE/apps/Sotoportego/sotoportego_server"
 cp "$CLI"    "$STAGE/apps/Sotoportego/sotoportego_cli"
 # The translations. English is in the program itself.
-CATALOGS=data/locale/catalogs/x-vnd.VePro-Sotoportego
-mkdir -p "$STAGE/$CATALOGS"
-for keys in src/gui/locales/*.catkeys; do
-	lang=$(basename "$keys" .catkeys)
-	[ "$lang" = en ] && continue
-	linkcatkeys -l "$lang" -s x-vnd.VePro-Sotoportego \
-		-o "$STAGE/$CATALOGS/$lang.catalog" "$keys"
+for part in gui:x-vnd.VePro-Sotoportego server:x-vnd.VePro-SotoportegoServer; do
+	out="$STAGE/data/locale/catalogs/${part#*:}"
+	mkdir -p "$out"
+	for keys in "src/${part%%:*}"/locales/*.catkeys; do
+		lang=$(basename "$keys" .catkeys)
+		[ "$lang" = en ] && continue
+		linkcatkeys -l "$lang" -s "${part#*:}" -o "$out/$lang.catalog" "$keys"
+	done
 done
 mkdir -p "$STAGE/bin"
 ln -s ../apps/Sotoportego/sotoportego_cli "$STAGE/bin/sotoportego_cli"

@@ -380,15 +380,20 @@ StatisticsView::Report() const
 				<< version.minor;
 		}
 	}
+	const char* const backends[] = { "OpenVPN", "WireGuard", "IPSec",
+		"Tailscale" };
+	const char* const routings[] = { "default", "profile", "all" };
+	const char* const dns[] = { "default", "VPN", "own" };
+	const char* const traffics[] = { "outside", "inside", "nowhere" };
 	const Protection& protection = fStatus.protection;
 	report << "\nState: " << vpn_state_name(fStatus.state)
 		<< ", protection: " << protection_name(protection.level);
 	if (fStatus.hasProfile) {
-		report << "\nBackend: " << (int32)fStatus.profile.fBackendType
-			<< ", traffic: " << (int32)fStatus.profile.fRouting
-			<< ", DNS: " << (int32)fStatus.profile.fDns;
+		report << "\nBackend: " << backends[fStatus.profile.fBackendType % 4]
+			<< ", asks for traffic: " << routings[fStatus.profile.fRouting % 3]
+			<< ", DNS: " << dns[fStatus.profile.fDns % 3];
 	}
-	report << "\nTraffic: " << (int32)protection.traffic
+	report << "\nTraffic: " << traffics[protection.traffic % 3]
 		<< ", networks in the tunnel: " << (int32)protection.networks.size()
 		<< "\nDNS servers: " << (int32)protection.dnsServers.size()
 		<< (protection.dnsInside ? ", inside" : ", outside")

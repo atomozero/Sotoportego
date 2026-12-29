@@ -24,6 +24,7 @@
 #include "CountryCentroids.h"
 #include "VPNGateConfig.h"
 #include "VPNProtocol.h"
+#include "Resolver.h"
 
 
 namespace {
@@ -84,6 +85,7 @@ static bool
 http_get(const char* host, int port, const char* path, BString& bodyOut,
 	BString& errorOut)
 {
+	refresh_resolver();
 	struct hostent* he = gethostbyname(host);
 	if (he == NULL || he->h_addr_list == NULL || he->h_addr_list[0] == NULL
 			|| he->h_addrtype != AF_INET

@@ -15,6 +15,7 @@
 #include <sys/time.h>
 
 #include "WireGuardCrypto.h"		// RandomBytes
+#include "Resolver.h"
 
 
 namespace ts {
@@ -127,6 +128,7 @@ StunQuery(const char* host, uint16 port, BString& outIP, uint16& outPort)
 	hints.ai_socktype = SOCK_DGRAM;
 
 	struct addrinfo* res = NULL;
+	refresh_resolver();
 	if (getaddrinfo(host, portStr, &hints, &res) != 0 || res == NULL)
 		return B_NAME_NOT_FOUND;
 

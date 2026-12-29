@@ -1,4 +1,4 @@
-1	italian	x-vnd.VePro-Sotoportego	506359090
+1	italian	x-vnd.VePro-Sotoportego	1920361357
 No peers in this network	Tailscale		Nessun dispositivo in questa rete
 Events	Statistics		Eventi
 Connects again, but meanwhile traffic leaves	Status		Si riconnette, ma intanto il traffico esce
@@ -32,6 +32,7 @@ Received	Tailscale		Ricevuti
 Connected to %name%. Only %what% goes through the VPN, as the profile asks.	Status		Connesso a %name%. Passa dalla VPN solo %what%, come chiede il profilo.
 Removed the route of %text% that had come back	Statistics		Tolta la rotta di %text% che era tornata
 Waiting	Main window		In attesa
+Connected to %name%. All traffic goes through the VPN.	Status		Connesso a %name%. Tutto il traffico passa dalla VPN.
 Logs kept: %policy%	Servers		Registri conservati: %policy%
 Finish signing in with your browser.	Status		Completa l'accesso nel browser.
 State	Main window		Stato
@@ -73,7 +74,6 @@ direct, %s	Tailscale		diretto, %s
 The network needs a name.	Add Tailscale		La rete ha bisogno di un nome.
 No server set: names don't work	Status		Nessun server: i nomi non funzionano
 Password:	Sign in		Password:
-%name%, through the VPN	Status		%name%, dalla VPN
 Connecting again, attempt %text%	Statistics		Nuova connessione, tentativo %text%
 Connected to %name%. Only your Tailscale devices are reached through the VPN.	Status		Connesso a %name%. Dalla VPN si raggiungono solo i tuoi dispositivi Tailscale.
 Time	Statistics		Ora
@@ -107,7 +107,6 @@ never	Main window	last use of a connection	mai
 Map of the network…	Main window		Mappa della rete…
 Refresh list	Servers		Aggiorna elenco
 Traffic stopped	Status		Traffico fermo
-Connected to %name%. All traffic and all name lookups go through the VPN.	Status		Connesso a %name%. Tutto il traffico e le richieste DNS passano dalla VPN.
 What the profile asks for	Edit connection		Quello che chiede il profilo
 Name	Main window		Nome
 Remember the password	Sign in		Ricorda la password
@@ -221,6 +220,7 @@ Connecting to %name%…	Status		Connessione a %name%…
 Open Sotoportego…	Deskbar		Apri Sotoportego…
 Signing in to %name%…	Status		Accesso a %name%…
 Leaves as usual	Status		Esce come al solito
+%name%, through the VPN. Programs that were already open may still ask the old servers	Status		%name%, dalla VPN. I programmi già aperti possono usare ancora i server di prima
 The connection failed. Traffic leaves without a VPN.	Status		Connessione non riuscita. Il traffico esce senza VPN.
 not connected	Statistics		non connesso
 External IP %name%	Status		IP esterno %name%

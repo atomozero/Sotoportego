@@ -62,6 +62,7 @@ SRCS = \
 	../common/OpenVPNConfigParser.cpp \
 	../common/OpenVPNOptions.cpp \
 	../common/Protection.cpp \
+	../common/Resolver.cpp \
 	../common/RouteTable.cpp \
 	../common/WireGuardConfigParser.cpp \
 	../common/WireGuardRoutes.cpp \
@@ -82,7 +83,7 @@ RSRCS =
 # the TLS client transport for the Tailscale control channel and DERP.
 # $(STDCPPLIBS) pulls in libstdc++/libsupc++ — the makefile-engine links with
 # `cc`, which does not add the C++ runtime itself.
-LIBS = be network crypto ssl $(STDCPPLIBS)
+LIBS = be localestub network crypto ssl $(STDCPPLIBS)
 
 # Additional paths to directories following the standard libXXX.so layout.
 LIBPATHS =
@@ -97,7 +98,7 @@ LOCAL_INCLUDE_PATHS = ../common ../backend ../backend/tailscale
 OPTIMIZE := some
 
 # Locales.
-LOCALES =
+LOCALES = en it
 
 # Preprocessor symbols to define.
 DEFINES =

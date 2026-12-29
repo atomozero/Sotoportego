@@ -13,6 +13,7 @@
 #include <sys/time.h>
 
 #include "TSStun.h"
+#include "Resolver.h"
 
 
 namespace ts {
@@ -130,6 +131,7 @@ MagicSock::DiscoverEndpoint(const char* stunHost, uint16 stunPort,
 	hints.ai_family = AF_INET;
 	hints.ai_socktype = SOCK_DGRAM;
 	struct addrinfo* res = NULL;
+	refresh_resolver();
 	if (getaddrinfo(stunHost, portStr, &hints, &res) != 0 || res == NULL)
 		return B_NAME_NOT_FOUND;
 

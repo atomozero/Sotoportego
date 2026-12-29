@@ -1,6 +1,7 @@
 #!/bin/bash
 #
-# Collect the translatable texts of the GUI into src/gui/locales/en.catkeys.
+# Collect the translatable texts of the GUI and of the server into
+# src/gui/locales/en.catkeys and src/server/locales/en.catkeys.
 # Run it on Linux after changing a B_TRANSLATE() text, then bring the other
 # languages in step: a catalog whose texts differ from en.catkeys is refused
 # by cross-build.sh.
@@ -17,13 +18,20 @@ export LD_LIBRARY_PATH=$LOCALE_GEN/objects/linux/lib${LD_LIBRARY_PATH:+:$LD_LIBR
 CXX=${CXX:-$HC/cinema-build/x64-g++}
 PRIV=${PRIV:-$HC/haiku-renku/headers/private}
 
-cd "$ROOT/src/gui"
 TEXT=$(mktemp "${TMPDIR:-/tmp}/sotoportego-catkeys.XXXXXX")
 trap 'rm -f "$TEXT"' EXIT
-grep -l "B_TRANSLATE" *.cpp | while read -r src; do
-	$CXX -std=gnu++17 -E -DB_COLLECTING_CATKEYS -I../common \
-		-I"$PRIV/interface" "$src" | grep -av '^#' >> "$TEXT"
-done
-"$TOOLS/locale/collectcatkeys" -w -s x-vnd.VePro-Sotoportego \
-	-o locales/en.catkeys "$TEXT"
-echo "locales/en.catkeys: $(($(wc -l < locales/en.catkeys) - 1)) texts"
+
+# collect <subdir> <signature>
+collect() {
+	cd "$ROOT/src/$1"
+	: > "$TEXT"
+	grep -l "B_TRANSLATE" *.cpp | while read -r src; do
+		$CXX -std=gnu++17 -E -DB_COLLECTING_CATKEYS -I../common -I../backend \
+			-I../backend/tailscale -I"$PRIV/interface" "$src" \
+			| grep -av '^#' >> "$TEXT"
+	done
+	"$TOOLS/locale/collectcatkeys" -w -s "$2" -o locales/en.catkeys "$TEXT"
+	echo "src/$1/locales/en.catkeys: $(($(wc -l < locales/en.catkeys) - 1)) texts"
+}
+collect gui x-vnd.VePro-Sotoportego
+collect server x-vnd.VePro-SotoportegoServer

@@ -131,7 +131,7 @@ compile gui -I../common -I"$PRIV/interface"
 echo "== $ARCH: linking"
 APPLD="-Xlinker -soname=_APP_"
 $CXX -o "$OBJ/sotoportego_server" "$OBJ"/server/*.o $APPLD $EXTRA_LIB \
-	-lbe -lnetwork -lcrypto -lssl
+	-lbe -lnetwork -lcrypto -lssl $LOCALESTUB
 $CXX -o "$OBJ/sotoportego_cli" "$OBJ"/cli/*.o $APPLD \
 	-lbe -lnetwork
 $CXX -o "$OBJ/Sotoportego" "$OBJ"/gui/*.o "$CLV" $APPLD \
@@ -173,20 +173,23 @@ for b in Sotoportego sotoportego_server sotoportego_cli; do
 done
 
 # The translations. English is in the program itself.
-CATALOGS=data/locale/catalogs/x-vnd.VePro-Sotoportego
-mkdir -p "$STAGE/$CATALOGS"
-KEYS=src/gui/locales
-for keys in "$KEYS"/*.catkeys; do
-	lang=$(basename "$keys" .catkeys)
-	[ "$lang" = en ] && continue
-	if ! cmp -s <(tail -n +2 "$KEYS/en.catkeys" | cut -f 1-3 | sort) \
-			<(tail -n +2 "$keys" | cut -f 1-3 | sort); then
-		echo "error: $keys and en.catkeys have different texts" >&2
-		exit 1
-	fi
-	LD_LIBRARY_PATH=$LOCALE_GEN/objects/linux/lib "$LINKCATKEYS" -l "$lang" -s x-vnd.VePro-Sotoportego \
-		-o "$STAGE/$CATALOGS/$lang.catalog" "$keys"
-done
+catalogs() {
+	local keys_dir=src/$1/locales out=$STAGE/data/locale/catalogs/$2 keys lang
+	mkdir -p "$out"
+	for keys in "$keys_dir"/*.catkeys; do
+		lang=$(basename "$keys" .catkeys)
+		[ "$lang" = en ] && continue
+		if ! cmp -s <(tail -n +2 "$keys_dir/en.catkeys" | cut -f 1-3 | sort) \
+				<(tail -n +2 "$keys" | cut -f 1-3 | sort); then
+			echo "error: $keys and en.catkeys have different texts" >&2
+			exit 1
+		fi
+		LD_LIBRARY_PATH=$LOCALE_GEN/objects/linux/lib "$LINKCATKEYS" \
+			-l "$lang" -s "$2" -o "$out/$lang.catalog" "$keys"
+	done
+}
+catalogs gui x-vnd.VePro-Sotoportego
+catalogs server x-vnd.VePro-SotoportegoServer
 chmod -R u=rwX,go=rX "$STAGE/data"
 
 mkdir -p "$STAGE/bin"

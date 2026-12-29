@@ -138,6 +138,11 @@ ones in the WireGuard config, or the ones the OpenVPN server sends or the
 profile names (`dhcp-option DNS`). Your own `resolv.conf` is kept next to it as
 `resolv.conf.sotoportego` and comes back at the end.
 
+**Programs that were already open** before you connected may go on asking the
+DNS servers they found when they started, outside the VPN if those are in the
+local network: Haiku reads `resolv.conf` once per program. Close and reopen
+them, the browser first of all.
+
 What is not covered:
 
 * The local network stays reachable directly. When the VPN names no DNS server,

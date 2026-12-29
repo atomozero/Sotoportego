@@ -1,0 +1,29 @@
+/*
+ * Copyright 2026 atomozero. All rights reserved.
+ * Distributed under the terms of the MIT License.
+ */
+#include "Resolver.h"
+
+#include <sys/types.h>
+#include <netinet/in.h>
+#include <resolv.h>
+
+
+// Exported by libnetwork, but in no public header: they hand out the resolver
+// states that gethostbyname() and getaddrinfo() use, last returned first.
+extern "C" {
+	res_state	__res_get_state(void);
+	void		__res_put_state(res_state state);
+}
+
+
+void
+refresh_resolver()
+{
+	res_state state = __res_get_state();
+	if (state == NULL)
+		return;
+	res_ninit(state);
+		// closes and frees what the state had
+	__res_put_state(state);
+}

@@ -235,8 +235,8 @@ SessionStatus::Sentence() const
 	bool connected = state == VPN_STATE_CONNECTED;
 	switch (protection.level) {
 		case PROTECTION_FULL:
-			return fill(B_TRANSLATE("Connected to %name%. All traffic and all "
-				"name lookups go through the VPN."), name);
+			return fill(B_TRANSLATE("Connected to %name%. All traffic goes "
+				"through the VPN."), name);
 
 		case PROTECTION_PARTIAL:
 			return fill(B_TRANSLATE("Connected to %name%. Names are still "
@@ -380,7 +380,10 @@ SessionStatus::GetCheck(Check check, BString& title, BString& text) const
 				return TONE_WARNING;
 			}
 			if (protection.dnsInside) {
-				text = fill(B_TRANSLATE("%name%, through the VPN"), servers);
+				// libnetwork reads resolv.conf once per program.
+				text = fill(B_TRANSLATE("%name%, through the VPN. Programs "
+					"that were already open may still ask the old servers"),
+					servers);
 				return TONE_GOOD;
 			}
 			text = fill(B_TRANSLATE("%name%, outside the VPN"), servers);

@@ -3,6 +3,7 @@
  * Distributed under the terms of the MIT License.
  */
 #include "GeoLookup.h"
+#include "Resolver.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -70,6 +71,7 @@ set_socket_timeout(int fd, int seconds)
 static BString
 http_get(const char* host, int port, const char* path)
 {
+	refresh_resolver();
 	struct hostent* he = gethostbyname(host);
 	if (he == NULL || he->h_addr_list == NULL || he->h_addr_list[0] == NULL
 			|| he->h_addrtype != AF_INET

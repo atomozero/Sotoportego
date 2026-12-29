@@ -35,6 +35,7 @@
 #include "TunDevice.h"
 #include "TSReject6.h"
 #include "WireGuardCrypto.h"		// RandomBytes
+#include "Resolver.h"
 
 
 // Private messages the control worker posts back to the looper.
@@ -1759,6 +1760,7 @@ local_ipv4(const char* host)
 	memset(&hints, 0, sizeof(hints));
 	hints.ai_family = AF_INET;
 	hints.ai_socktype = SOCK_DGRAM;
+	refresh_resolver();
 	if (getaddrinfo(host, "443", &hints, &ai) != 0 || ai == NULL)
 		return result;
 	int s = socket(AF_INET, SOCK_DGRAM, 0);
@@ -1792,6 +1794,7 @@ resolve_all_ipv4(const char* host, std::vector<BString>& out)
 	memset(&hints, 0, sizeof(hints));
 	hints.ai_family = AF_INET;
 	hints.ai_socktype = SOCK_DGRAM;
+	refresh_resolver();
 	if (getaddrinfo(host, NULL, &hints, &ai) != 0)
 		return;
 	for (struct addrinfo* p = ai; p != NULL; p = p->ai_next) {

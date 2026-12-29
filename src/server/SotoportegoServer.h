@@ -122,6 +122,7 @@ private:
 			void				_LogState(VPNState state, VPNState previous,
 									const BMessage* message);
 			void				_NoteUse();
+			BString				_ConnectedText() const;
 			void				_PostNotification(const char* title,
 									const char* content, int32 type = 0);
 

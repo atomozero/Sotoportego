@@ -4,6 +4,7 @@
  */
 #include "SotoportegoServer.h"
 
+#include <Catalog.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -34,6 +35,10 @@
 #include "VPNProfile.h"
 #include "VPNProtocol.h"
 #include "VPNStats.h"
+
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "Notifications"
 
 
 // Internal 'what' for the geo-lookup result. Stays in this translation unit
@@ -927,6 +932,18 @@ SotoportegoServer::_BroadcastProfileList()
 }
 
 
+BString
+SotoportegoServer::_ConnectedText() const
+{
+	BString text(fAnnounceReconnect
+		? B_TRANSLATE("Connected again to %server%")
+		: B_TRANSLATE("Connected to %server%"));
+	text.ReplaceAll("%server%", fLastServerSummary.Length() > 0
+		? fLastServerSummary.String() : "VPN");
+	return text;
+}
+
+
 void
 SotoportegoServer::_PostNotification(const char* title, const char* content,
 	int32 type)
@@ -1007,7 +1024,8 @@ SotoportegoServer::_HandleStatusForNotification(BMessage* message)
 		if (!fReconnectArmed)
 			fBackend->Disconnect();
 		_PostNotification("Sotoportego",
-			"VPN connection lost. Reconnecting...",
+			B_TRANSLATE("The VPN connection was lost. Connecting again"
+				B_UTF8_ELLIPSIS),
 			B_IMPORTANT_NOTIFICATION);
 	}
 
@@ -1034,9 +1052,7 @@ SotoportegoServer::_HandleStatusForNotification(BMessage* message)
 			// "Reconnected", or a drop looks just like a manual connect.
 			fAnnounceReconnect = fSessionDropped;
 			fSessionDropped = false;
-			BString content(fAnnounceReconnect
-				? "Reconnected to " : "Connected to ");
-			content << fLastServerSummary;
+			BString content(_ConnectedText());
 			_PostNotification("Sotoportego", content.String(),
 				B_INFORMATION_NOTIFICATION);
 
@@ -1061,7 +1077,7 @@ SotoportegoServer::_HandleStatusForNotification(BMessage* message)
 					&& previous != VPN_STATE_CONNECTING) {
 				break;
 			}
-			_PostNotification("Sotoportego", "VPN disconnected.",
+			_PostNotification("Sotoportego", B_TRANSLATE("The VPN is disconnected."),
 				B_INFORMATION_NOTIFICATION);
 			fLastServerSummary = "";
 			fConnectedHost = "";
@@ -1077,12 +1093,9 @@ SotoportegoServer::_HandleStatusForNotification(BMessage* message)
 			const char* detail = NULL;
 			if (message->FindString(kFieldDetail, &detail) != B_OK)
 				detail = NULL;
-			BString content("VPN error");
-			if (detail != NULL && *detail != '\0') {
-				content << ": ";
-				content << detail;
-			}
-			content << ".";
+			BString content(B_TRANSLATE("The VPN connection failed."));
+			if (detail != NULL && *detail != '\0')
+				content << "\n" << detail;
 			_PostNotification("Sotoportego", content.String(),
 				B_ERROR_NOTIFICATION);
 			fLastServerSummary = "";
@@ -1264,15 +1277,9 @@ SotoportegoServer::_HandleCountryResult(BMessage* message)
 	// Server on the first line, country alone on the second -- the
 	// context makes the label redundant and the country is the part
 	// the eye lands on.
-	BString content(fAnnounceReconnect ? "Reconnected to " : "Connected to ");
-	if (fLastServerSummary.Length() > 0)
-		content << fLastServerSummary;
-	else
-		content << "VPN";
-	if (country[0] != '\0') {
-		content << "\n";
-		content << country;
-	}
+	BString content(_ConnectedText());
+	if (country != NULL && *country != '\0')
+		content << "\n" << country;
 	_PostNotification("Sotoportego", content.String(),
 		B_INFORMATION_NOTIFICATION);
 

@@ -29,6 +29,7 @@
 #include "VPNProfile.h"
 #include "WireGuardCrypto.h"
 #include "WireGuardRoutes.h"
+#include "Resolver.h"
 
 
 // Private 'what' codes the reader thread posts back to the looper, so all
@@ -431,6 +432,7 @@ WireGuardBackend::_OpenUdpSocket()
 {
 	// IPv4 endpoints only for now (matches _BringUpTun).
 	// TODO(wireguard): AF_INET6 endpoints.
+	refresh_resolver();
 	struct hostent* he = gethostbyname(fConfig.peer.endpointHost.String());
 	if (he == NULL || he->h_addr_list == NULL || he->h_addr_list[0] == NULL
 			|| he->h_addrtype != AF_INET
