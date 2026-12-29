@@ -19,6 +19,8 @@ APP_MIME_SIG = application/x-vnd.VePro-SotoportegoCLI
 # links the backends (those live in the daemon).
 SRCS = \
 	main.cpp \
+	../common/Protection.cpp \
+	../common/RouteTable.cpp \
 	../common/VPNProfile.cpp \
 	../common/VPNState.cpp \
 	../common/VPNStats.cpp
@@ -30,7 +32,7 @@ RSRCS =
 
 # Libraries to link against. $(STDCPPLIBS) pulls in libstdc++/libsupc++ — the
 # makefile-engine links with `cc`, which does not add the C++ runtime itself.
-LIBS = be $(STDCPPLIBS)
+LIBS = be network $(STDCPPLIBS)
 
 # Additional paths to directories following the standard libXXX.so layout.
 LIBPATHS =

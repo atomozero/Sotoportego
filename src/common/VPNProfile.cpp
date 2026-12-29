@@ -18,6 +18,10 @@ VPNProfile::VPNProfile()
 	fUsername(""),
 	fProtocol("udp"),
 	fConfigPath(""),
+	fRouting(PROFILE_ROUTING_DEFAULT),
+	fDns(PROFILE_DNS_DEFAULT),
+	fReconnect(true),
+	fLastUsed(0),
 	fAuthKey("")
 {
 }
@@ -47,6 +51,14 @@ VPNProfile::Archive(BMessage* into) const
 		result = into->AddString(kFieldProfileProtocol, fProtocol);
 	if (result == B_OK)
 		result = into->AddString(kFieldProfileConfigPath, fConfigPath);
+	if (result == B_OK)
+		result = into->AddInt32(kFieldProfileRouting, fRouting);
+	if (result == B_OK)
+		result = into->AddInt32(kFieldProfileDns, fDns);
+	if (result == B_OK)
+		result = into->AddBool(kFieldProfileReconnect, fReconnect);
+	if (result == B_OK)
+		result = into->AddInt64(kFieldProfileLastUsed, fLastUsed);
 	// fAuthKey is intentionally NOT archived: the Tailscale pre-auth key is a
 	// secret and lives in the BKeyStore, not in the on-disk profile store. It
 	// reaches the backend as a transient connect-time field (kFieldAuthKey).
@@ -75,8 +87,26 @@ VPNProfile::Unarchive(const BMessage& from)
 		fProtocol = stringValue;
 	if (from.FindString(kFieldProfileConfigPath, &stringValue) == B_OK)
 		fConfigPath = stringValue;
+	if (from.FindInt32(kFieldProfileRouting, &intValue) == B_OK)
+		fRouting = (ProfileRouting)intValue;
+	if (from.FindInt32(kFieldProfileDns, &intValue) == B_OK)
+		fDns = (ProfileDns)intValue;
+	bool boolValue;
+	if (from.FindBool(kFieldProfileReconnect, &boolValue) == B_OK)
+		fReconnect = boolValue;
+	int64 longValue;
+	if (from.FindInt64(kFieldProfileLastUsed, &longValue) == B_OK)
+		fLastUsed = longValue;
 	if (from.FindString(kFieldProfileAuthKey, &stringValue) == B_OK)
 		fAuthKey = stringValue;
 
 	return B_OK;
+}
+
+
+bool
+VPNProfile::UsesVpnDns(bool carriesAll) const
+{
+	return fDns == PROFILE_DNS_VPN
+		|| (fDns == PROFILE_DNS_DEFAULT && carriesAll);
 }

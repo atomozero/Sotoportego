@@ -17,11 +17,12 @@
 namespace RouteTable {
 
 struct Route {
-	Route() : isDefault(false), isHost(false), ipv6(false) {}
+	Route() : prefix(0), isDefault(false), isHost(false), ipv6(false) {}
 
 	BString	destination;
 	BString	gateway;		// empty when the route has no next-hop
 	BString	iface;
+	int		prefix;			// length of the network part, in bits
 	bool	isDefault;		// 0.0.0.0/0 or ::/0
 	bool	isHost;			// a single address
 	bool	ipv6;
@@ -36,6 +37,9 @@ bool	HasDefault();
 
 // Whether the interface is up and connected (cable plugged in, Wi-Fi joined).
 bool	HasLink(const char* iface);
+
+// Whether `iface` is a slot of the tunnel driver.
+bool	IsTunnel(const BString& iface);
 
 }	// namespace RouteTable
 

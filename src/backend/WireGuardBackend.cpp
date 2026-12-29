@@ -124,6 +124,7 @@ WireGuardBackend::WireGuardBackend()
 	fRouteRepairFailures(0),
 	fRouteWatchPause(0),
 	fDnsServers(),
+	fProfile(),
 	fFailure(),
 	fOrigGateway(),
 	fOrigGatewayIface(),
@@ -186,6 +187,7 @@ WireGuardBackend::Connect(const VPNProfile& profile)
 		return B_BAD_VALUE;
 	}
 
+	fProfile = profile;
 	fRemoteIP = fConfig.peer.endpointHost;
 	fLocalIP = fConfig.address;		// display value; refined once tun is up
 	fStopRequested = false;
@@ -301,8 +303,9 @@ WireGuardBackend::MessageReceived(BMessage* message)
 			if (fStopRequested)
 				break;
 			if (_InstallRoutes()) {
-				_SetState(VPN_STATE_CONNECTED, fFullTunnel
-					&& fDnsServers.empty() ? kNoVpnDnsDetail : NULL);
+				_SetState(VPN_STATE_CONNECTED, fDnsServers.empty()
+					&& fProfile.UsesVpnDns(fFullTunnel)
+						? kNoVpnDnsDetail : NULL);
 			} else {
 				_Fail(fFailure.Length() > 0 ? fFailure.String()
 					: "could not route the traffic into the tunnel");
@@ -857,6 +860,7 @@ WireGuardBackend::_InstallRoutes()
 
 	// From here on _RemoveRoutes() has something to undo.
 	fRoutesInstalled = true;
+	fCarrierRoutes.SetTunnel(fTunInterface);
 
 	// 1) Pin the endpoint to the carrier so our encrypted UDP doesn't try to
 	// flow back through the tunnel it carries.
@@ -886,7 +890,7 @@ WireGuardBackend::_InstallRoutes()
 	// For a full tunnel, point the resolver at the tunnel's DNS: otherwise
 	// name resolution would try to reach the carrier's resolver through the
 	// tunnel (which the peer won't route) and every lookup would fail.
-	if (fFullTunnel) {
+	if (fProfile.UsesVpnDns(fFullTunnel)) {
 		TunnelDns::ParseServers(fConfig.dns.String(), fDnsServers);
 		// The lookups stay inside even while something puts a default route
 		// back, or when the server has an address of the local network.
@@ -899,8 +903,8 @@ WireGuardBackend::_InstallRoutes()
 		TunnelDns::Set(fDnsServers);
 	}
 
-	if (fFullTunnel || fBlockIPv6)
-		_StartRouteWatch();
+	fCarrierRoutes.TakeRemoved();
+	_StartRouteWatch();
 	return true;
 }
 
@@ -927,8 +931,36 @@ WireGuardBackend::_EndpointPinned() const
 {
 	BString gateway(fOrigGateway);
 	BString iface(fOrigGatewayIface);
-	return !fCarrierRoutes.UpdateGateway(gateway, iface)
+	return !_CarrierMoved(gateway, iface)
 		&& TunDevice::HasHostRoute(fEndpointIP, gateway, iface);
+}
+
+
+bool
+WireGuardBackend::_CarrierMoved(BString& gateway, BString& iface) const
+{
+	if (fFullTunnel)
+		return fCarrierRoutes.UpdateGateway(gateway, iface);
+
+	// The default route of the network is still in the table.
+	BString currentGateway, currentIface;
+	if (!TunDevice::DefaultGateway(currentGateway, currentIface)
+			|| (currentGateway == gateway && currentIface == iface)) {
+		return false;
+	}
+	gateway = currentGateway;
+	iface = currentIface;
+	return true;
+}
+
+
+// Tells the clients about a default route that came back around the tunnel.
+void
+WireGuardBackend::_ReportRemovedRoute()
+{
+	BString iface = fCarrierRoutes.TakeRemoved();
+	if (iface.Length() > 0)
+		NotifyEvent(VPN_EVENT_ROUTE_REMOVED, iface.String());
 }
 
 
@@ -937,6 +969,9 @@ WireGuardBackend::_EndpointPinned() const
 bool
 WireGuardBackend::_RoutesLookRight() const
 {
+	if (!fFullTunnel && !fBlockIPv6)
+		return true;
+
 	std::vector<TunDevice::DefaultRoute> routes;
 	if (!TunDevice::ListDefaultRoutes(routes, fFullTunnel, fBlockIPv6))
 		return false;
@@ -955,14 +990,15 @@ WireGuardBackend::_RoutesLookRight() const
 bool
 WireGuardBackend::_RepairRoutes()
 {
-	fCarrierRoutes.Remove(fFullTunnel, fBlockIPv6);
+	if (fFullTunnel || fBlockIPv6)
+		fCarrierRoutes.Remove(fFullTunnel, fBlockIPv6);
 
 	// The carrier may have another gateway now (a new network), and its
 	// routes are gone after the interface went down.
-	if (fFullTunnel) {
+	if (fOrigGateway.Length() > 0) {
 		BString gateway(fOrigGateway);
 		BString iface(fOrigGatewayIface);
-		if (fCarrierRoutes.UpdateGateway(gateway, iface)) {
+		if (_CarrierMoved(gateway, iface)) {
 			if (TunDevice::HasHostRoute(fEndpointIP, fOrigGateway,
 					fOrigGatewayIface)) {
 				_PinEndpoint(false);
@@ -971,6 +1007,7 @@ WireGuardBackend::_RepairRoutes()
 			fOrigGatewayIface = iface;
 			printf("[WireGuard] the network changed: now through %s on %s\n",
 				gateway.String(), iface.String());
+			NotifyEvent(VPN_EVENT_NETWORK, iface.String());
 		}
 		if (!_EndpointPinned()) {
 			_PinEndpoint(true);
@@ -1018,17 +1055,20 @@ WireGuardBackend::_HandleRouteWatch()
 		fRouteWatchPause--;
 		return;
 	}
-	if (_RoutesLookRight() && (!fFullTunnel || _EndpointPinned())) {
+	bool pinned = _EndpointPinned() || fOrigGateway.Length() == 0;
+	if (_RoutesLookRight() && pinned) {
 		fRouteRepairFailures = 0;
 		return;
 	}
 
 	fprintf(stderr, "[WireGuard] the routes changed under the tunnel; "
 		"repairing\n");
-	if (!_RepairRoutes()) {
+	bool repaired = _RepairRoutes();
+	_ReportRemovedRoute();
+	if (!repaired) {
 		if (++fRouteRepairFailures >= kRouteRepairAttempts)
 			_Fail("could not keep the traffic in the tunnel");
-	} else if (fFullTunnel && !_EndpointPinned())
+	} else if (fOrigGateway.Length() > 0 && !_EndpointPinned())
 		fRouteWatchPause = kRouteWatchPause;
 }
 

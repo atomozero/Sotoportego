@@ -152,7 +152,7 @@ TunDevice::ListDefaultRoutes(std::vector<DefaultRoute>& outRoutes, bool ipv4,
 bool
 TunDevice::IsTunInterface(const BString& iface)
 {
-	return iface.StartsWith("tun/") || iface.StartsWith("/dev/tun/");
+	return RouteTable::IsTunnel(iface);
 }
 
 

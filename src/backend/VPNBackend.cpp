@@ -68,3 +68,16 @@ VPNBackend::NotifyStats(const VPNStats& stats)
 
 	fObserver.SendMessage(&message);
 }
+
+
+void
+VPNBackend::NotifyEvent(VPNEvent event, const char* text)
+{
+	if (!fObserver.IsValid())
+		return;
+
+	BMessage message(kMsgEvents);
+	message.AddInt32(kFieldEvent, event);
+	message.AddString(kFieldEventText, text);
+	fObserver.SendMessage(&message);
+}

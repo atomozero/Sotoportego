@@ -55,6 +55,8 @@ public:
 	virtual	VPNStats			Stats() const;
 	virtual	const char*			BackendName() const;
 	virtual	BString				LocalIP() const;
+	virtual	bool				CarriesAll() const;
+	virtual	BString				Carrier() const;
 	virtual	BString				RemoteIP() const;
 	virtual	void				FillPeers(BMessage& out);
 	virtual	status_t			SetExitNode(const BString& id);
@@ -239,7 +241,7 @@ private:
 			thread_id			fDerpReader;	// -1 when none
 			int					fDnsFd;			// MagicDNS UDP:53, -1 when none
 			thread_id			fDnsThread;		// -1 when none
-			BLocker				fSessionLock;
+	mutable	BLocker				fSessionLock;
 
 			// DERP relay for the home region (fallback path). fDerpLock guards the
 			// connection's up/down transitions (reconnect Close+Connect) against

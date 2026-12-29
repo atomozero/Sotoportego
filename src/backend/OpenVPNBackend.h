@@ -15,11 +15,12 @@
 #include <vector>
 
 #include "CarrierRoutes.h"
-#include "OpenVPNDns.h"
+#include "OpenVPNOptions.h"
 #include "TunnelDns.h"
 #include "OpenVPNManagement.h"
 #include "TunDevice.h"
 #include "VPNBackend.h"
+#include "WireGuardRoutes.h"
 
 class BPath;
 class BMessageRunner;
@@ -50,6 +51,8 @@ public:
 	virtual	const char*			BackendName() const;
 	virtual	BString				LocalIP() const;
 	virtual	BString				RemoteIP() const;
+	virtual	bool				CarriesAll() const { return fCarriesAll; }
+	virtual	BString				Carrier() const;
 	virtual	void				SetCredentials(const BString& user,
 									const BString& pass);
 
@@ -129,6 +132,17 @@ private:
 	// reported to clients before that, so traffic can't silently bypass the
 	// tunnel while the UI says "Connected".
 			bool				_EnsureRoutes(const BString& vpnServerIP);
+	// What the profile and the server want in the tunnel. Takes the routes
+	// of the session away when that changed.
+			void				_ChooseRouting();
+			void				_RouteEverything();
+			void				_RouteNetworks();
+			bool				_NetworksRouted(bool* known) const;
+	// Looks for the network the server is reached through; false when it is
+	// still the given one.
+			bool				_CarrierMoved(BString& gateway,
+									BString& iface) const;
+			void				_ReportRemovedRoute();
 			void				_RemoveRoutes();
 	// True when the default route is on fTunInterface and no other
 	// interface holds one. `known` is set false when the table could not
@@ -245,7 +259,10 @@ private:
 	// Since when openvpn looks a server up while our routes are in place.
 			bigtime_t			fResolvingSince;
 	// Written by the log reader as well, behind fScanLock.
-			OpenVPNDns			fDns;
+			OpenVPNOptions		fOptions;
+	// Whether the session carries everything; otherwise only fNetworks.
+			bool				fCarriesAll;
+			std::vector<AllowedRoute> fNetworks;
 			TunnelDns::ServerList fDnsServers;	// that are in use
 			BString				fDnsRoutesPeer;
 	// Carrier default routes we removed other than the one openvpn reported

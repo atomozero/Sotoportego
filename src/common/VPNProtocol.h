@@ -89,7 +89,20 @@ enum {
 
 	// C -> S : route all traffic through a Tailscale exit node, identified by
 	// its node key hex under kFieldExitNodeKey (empty string clears it).
-	kMsgSetExitNode		= 'sExN'
+	kMsgSetExitNode		= 'sExN',
+
+	// S -> C : what the session protects has changed (kFieldProtection and the
+	// fields after it). Every kMsgStatusUpdate carries them as well.
+	kMsgProtectionUpdate = 'sPrt',
+
+	// S -> C : something happened, for the log. kFieldEvent (VPNEvent as
+	// int32), kFieldEventTime (int64 seconds) and kFieldEventText. A new
+	// subscriber gets the earlier ones in one message.
+	kMsgEvents			= 'sEvt',
+
+	// C -> S : allow or forbid asking ip-api.com for our position and public
+	// address (kFieldLookupAllowed, bool). The answer is remembered.
+	kMsgSetLookupAllowed = 'sLkA'
 };
 
 
@@ -97,6 +110,9 @@ enum {
 
 // VPNState as int32.
 static const char* const kFieldState		= "soto:state";
+// Whether the daemon may ask ip-api.com where we are. Absent until the user has
+// decided.
+static const char* const kFieldLookupAllowed = "soto:lookup:allowed";
 // Human-readable detail / error string.
 static const char* const kFieldDetail		= "soto:detail";
 // Archived VPNProfile (a nested BMessage).
@@ -105,10 +121,47 @@ static const char* const kFieldProfile		= "soto:profile";
 // status broadcast while a session is live. Lets a client show the *connected*
 // profile's details instead of whatever happens to be selected in its list.
 static const char* const kFieldConnectedProfile	= "soto:connectedProfile";
+// What the session really protects, see Protection.h. ProtectionLevel and
+// ProtectionTraffic as int32, the rest as bool and strings.
+static const char* const kFieldProtection	= "soto:protection";
+static const char* const kFieldTraffic		= "soto:traffic";
+static const char* const kFieldDnsInside	= "soto:dns:inside";
+static const char* const kFieldDnsServer	= "soto:dns:server";		// []
+static const char* const kFieldIPv6Outside	= "soto:ipv6:outside";
+static const char* const kFieldTunnelNetwork = "soto:tunnel:network";	// []
+// How many default routes around the tunnel were taken out in this session,
+// after the first ones, as int32.
+static const char* const kFieldRoutesRemoved = "soto:routesRemoved";
+// The network interface that carries the tunnel.
+static const char* const kFieldCarrier		= "soto:carrier";
+// While the daemon waits to connect again: the seconds left (int32) and the
+// attempt it will be ("2/5"). -1 seconds: it waits for a network.
+static const char* const kFieldRetrySeconds	= "soto:retry:seconds";
+static const char* const kFieldRetryAttempt	= "soto:retry:attempt";
 // BMessenger identifying a client (for subscribe / targeted replies).
 static const char* const kFieldClient		= "soto:client";
 // Name of the active backend ("OpenVPN", ...).
 static const char* const kFieldBackend		= "soto:backend";
+
+// What happened, for the log of the clients. `text` is an address, a name or
+// an error in English; it never holds a password or a position.
+enum VPNEvent {
+	VPN_EVENT_CONNECTING	= 0,	// text: the server
+	VPN_EVENT_AUTHENTICATING = 1,
+	VPN_EVENT_CONNECTED		= 2,	// text: the server
+	VPN_EVENT_DNS			= 3,	// text: the servers, reached inside
+	VPN_EVENT_NO_DNS		= 4,	// text: the servers outside of it
+	VPN_EVENT_ROUTE_REMOVED	= 5,	// text: the interface; was put back
+	VPN_EVENT_NETWORK		= 6,	// text: the interface used from now on
+	VPN_EVENT_LOST			= 7,
+	VPN_EVENT_RETRY			= 8,	// text: "2/5"
+	VPN_EVENT_WAITING		= 9,	// no network
+	VPN_EVENT_DISCONNECTED	= 10,
+	VPN_EVENT_ERROR			= 11	// text: the reason
+};
+static const char* const kFieldEvent		= "soto:event";
+static const char* const kFieldEventTime	= "soto:event:time";
+static const char* const kFieldEventText	= "soto:event:text";
 
 // VPNStats fields:
 static const char* const kFieldBytesIn			= "soto:bytesIn";
@@ -166,6 +219,14 @@ static const char* const kFieldProfileUsername	= "soto:profile:username";
 static const char* const kFieldProfileConfigPath = "soto:profile:configPath";
 // Transport protocol as a string ("udp" or "tcp"). Defaults to "udp".
 static const char* const kFieldProfileProtocol	= "soto:profile:protocol";
+// ProfileRouting and ProfileDns as int32, see VPNProfile.h.
+static const char* const kFieldProfileRouting	= "soto:profile:routing";
+static const char* const kFieldProfileDns		= "soto:profile:dns";
+static const char* const kFieldProfileReconnect	= "soto:profile:reconnect";
+// When the profile was last connected, as int64 seconds.
+static const char* const kFieldProfileLastUsed	= "soto:profile:lastUsed";
+// With kMsgSaveProfile: the name it had before, when it is renamed.
+static const char* const kFieldProfileOldName	= "soto:profile:oldName";
 
 // Tailscale peer list, folded into a status broadcast: one nested message per
 // peer under kFieldPeer, each carrying the fields below. Absent for backends

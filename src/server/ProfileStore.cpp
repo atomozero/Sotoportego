@@ -105,6 +105,26 @@ ProfileStore::Delete(const char* name)
 
 
 status_t
+ProfileStore::Replace(const char* oldName, const VPNProfile& profile)
+{
+	if (oldName == NULL || profile.fName.Length() == 0)
+		return B_BAD_VALUE;
+
+	VPNProfile* found = NULL;
+	for (size_t i = 0; i < fProfiles.size(); i++) {
+		if (fProfiles[i].fName == oldName)
+			found = &fProfiles[i];
+		else if (fProfiles[i].fName == profile.fName)
+			return B_NAME_IN_USE;
+	}
+	if (found == NULL)
+		return B_ENTRY_NOT_FOUND;
+	*found = profile;
+	return _WriteToDisk();
+}
+
+
+status_t
 ProfileStore::ArchiveAll(BMessage* into) const
 {
 	if (into == NULL)

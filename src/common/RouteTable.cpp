@@ -85,6 +85,12 @@ parse_table(const uint8* buffer, size_t size, bool ipv6,
 
 		route.isHost = (entry.flags & RTF_HOST) != 0
 			|| (entry.mask != NULL && all_bytes(mask, addressLength, 0xff));
+		while (route.prefix < (int)addressLength * 8
+				&& (mask[route.prefix / 8] & (0x80 >> route.prefix % 8)) != 0) {
+			route.prefix++;
+		}
+		if (route.isHost)
+			route.prefix = addressLength * 8;
 		route.isDefault = !route.isHost
 			&& all_bytes(destination, addressLength, 0)
 			&& all_bytes(mask, addressLength, 0);
@@ -172,4 +178,11 @@ RouteTable::HasLink(const char* iface)
 	close(fd);
 	const int kConnected = IFF_UP | IFF_LINK;
 	return ok && (request.ifr_flags & kConnected) == kConnected;
+}
+
+
+bool
+RouteTable::IsTunnel(const BString& iface)
+{
+	return iface.StartsWith("tun/") || iface.StartsWith("/dev/tun/");
 }

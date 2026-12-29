@@ -52,6 +52,8 @@ public:
 	virtual	const char*			BackendName() const;
 	virtual	BString				LocalIP() const;
 	virtual	BString				RemoteIP() const;
+	virtual	bool				CarriesAll() const { return fFullTunnel; }
+	virtual	BString				Carrier() const { return fOrigGatewayIface; }
 
 	virtual	void				MessageReceived(BMessage* message);
 
@@ -101,6 +103,11 @@ private:
 			void				_RemoveRoutes();
 			void				_PinEndpoint(bool add);
 			bool				_EndpointPinned() const;
+	// Looks for the network the endpoint is reached through; false when it
+	// is still the given one.
+			bool				_CarrierMoved(BString& gateway,
+									BString& iface) const;
+			void				_ReportRemovedRoute();
 			bool				_RoutesLookRight() const;
 			bool				_RepairRoutes();
 	// Something else can put a default route back at any time.
@@ -154,7 +161,8 @@ private:
 			CarrierRoutes		fCarrierRoutes;
 			int32				fRouteRepairFailures;
 			int32				fRouteWatchPause;
-			TunnelDns::ServerList fDnsServers;	// of a full tunnel
+			TunnelDns::ServerList fDnsServers;	// that are in use
+			VPNProfile			fProfile;
 			BString				fFailure;		// why _Fail() ended the session
 			BString				fOrigGateway;
 			BString				fOrigGatewayIface;

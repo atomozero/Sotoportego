@@ -51,6 +51,14 @@ static const uint32 kMsgVPNGateFetched = 'sVGr';
 // Internal 'what' fired once a second by the auto-reconnect countdown timer.
 static const uint32 kMsgReconnectTick = 'sRcT';
 
+// Internal: time to compare the routing table with what we claim.
+static const uint32 kMsgProtectionTick = 'sPrT';
+static const bigtime_t kProtectionInterval = 1000000;
+
+static const size_t kMaxEvents = 200;
+
+static const char* const kServerSettings = "Sotoportego/server.settings";
+
 // Auto-reconnect budget and backoff. After this many consecutive failed
 // attempts we stop and leave the session Disconnected.
 static const int32 kReconnectMaxAttempts = 5;
@@ -101,6 +109,16 @@ SotoportegoServer::SotoportegoServer()
 	fHomeLat(0.0f),
 	fHomeLon(0.0f),
 	fHomeLookupInFlight(false),
+	fLookupDecided(false),
+	fLookupAllowed(false),
+	fExitCountry(),
+	fExitIP(),
+	fProtection(),
+	fExpected(false),
+	fProtectionLooked(0),
+	fProtectionTimer(NULL),
+	fRoutesRemoved(0),
+	fEvents(),
 	fCatalogueCache(),
 	fCatalogueFetchedAt(0),
 	fCatalogueFetchInFlight(false),
@@ -116,12 +134,14 @@ SotoportegoServer::SotoportegoServer()
 	fReconnectTimer(NULL)
 {
 	fProfiles.Load();
+	_LoadSettings();
 }
 
 
 SotoportegoServer::~SotoportegoServer()
 {
 	delete fReconnectTimer;
+	delete fProtectionTimer;
 	// Once AddHandler() succeeds, the looper owns fBackend and deletes it as
 	// part of its own teardown, so we must not delete it here.
 }
@@ -164,6 +184,11 @@ SotoportegoServer::ReadyToRun()
 	// lands later as kMsgHomeGeoResult and is folded into every subsequent
 	// status broadcast so the map can plant a "you are here" pin.
 	_KickHomeGeoLookup();
+
+	BMessage tick(kMsgProtectionTick);
+	fProtectionTimer = new BMessageRunner(BMessenger(this), &tick,
+		kProtectionInterval);
+	_UpdateProtection();
 
 	printf("[server] Sotoportego daemon ready (%s)\n", kServerSignature);
 }
@@ -220,6 +245,28 @@ SotoportegoServer::MessageReceived(BMessage* message)
 			break;
 		}
 
+		case kMsgSetLookupAllowed:
+			_HandleSetLookupAllowed(message);
+			break;
+
+		case kMsgProtectionTick:
+			_HandleProtectionTick();
+			break;
+
+		// --- From a backend: something for the log -----------------------
+		case kMsgEvents:
+		{
+			int32 event;
+			BString text;
+			if (message->FindInt32(kFieldEvent, &event) == B_OK
+					&& message->FindString(kFieldEventText, &text) == B_OK) {
+				if (event == VPN_EVENT_ROUTE_REMOVED)
+					fRoutesRemoved++;
+				_AddEvent((VPNEvent)event, text.String());
+			}
+			break;
+		}
+
 		// --- Internal: VPNGate catalogue arrived from the fetcher --------
 		case kMsgVPNGateFetched:
 			_HandleVPNGateFetched(message);
@@ -239,6 +286,7 @@ SotoportegoServer::MessageReceived(BMessage* message)
 		// one-shot GetStatus reply via _FillStatus).
 		case kMsgStatusUpdate:
 			_HandleStatusForNotification(message);
+			_UpdateProtection();
 			_EnrichForBroadcast(message);
 			_Broadcast(message);
 			break;
@@ -401,6 +449,7 @@ SotoportegoServer::_HandleDisconnect(BMessage* /*message*/)
 	// Mark this as intentional so the drop that follows isn't auto-retried,
 	// and stop any countdown already ticking.
 	fUserInitiatedDisconnect = true;
+	fExpected = false;
 	bool wasReconnecting = (fReconnectTimer != NULL);
 	_CancelReconnect();
 
@@ -412,8 +461,10 @@ SotoportegoServer::_HandleDisconnect(BMessage* /*message*/)
 	if (wasReconnecting) {
 		BMessage upd(kMsgStatusUpdate);
 		upd.AddInt32(kFieldState, VPN_STATE_DISCONNECTED);
+		_UpdateProtection();
 		_EnrichForBroadcast(&upd);
 		_Broadcast(&upd);
+		_AddEvent(VPN_EVENT_DISCONNECTED);
 		fLastState = VPN_STATE_DISCONNECTED;
 		fConnectedHost = "";
 	}
@@ -438,6 +489,16 @@ SotoportegoServer::_HandleSubscribe(BMessage* message)
 	// Hand the new subscriber a snapshot of the profile list so it can
 	// populate its UI without waiting for the first mutation.
 	_SendProfileList(client);
+
+	if (!fEvents.empty()) {
+		BMessage events(kMsgEvents);
+		for (size_t i = 0; i < fEvents.size(); i++) {
+			events.AddInt32(kFieldEvent, fEvents[i].event);
+			events.AddInt64(kFieldEventTime, fEvents[i].time);
+			events.AddString(kFieldEventText, fEvents[i].text);
+		}
+		client.SendMessage(&events);
+	}
 }
 
 
@@ -464,6 +525,7 @@ SotoportegoServer::_HandleGetStatus(BMessage* message)
 	if (!client.IsValid())
 		return;
 
+	_UpdateProtection();
 	BMessage reply(kMsgStatusUpdate);
 	_FillStatus(&reply);
 	client.SendMessage(&reply);
@@ -495,8 +557,11 @@ SotoportegoServer::_FillStatus(BMessage* message)
 		return;
 	}
 
-	VPNState state = fBackend->State();
+	// The backend is at rest while we wait for the next attempt.
+	VPNState state = fReconnectTimer != NULL
+		? VPN_STATE_RECONNECTING : fBackend->State();
 	message->AddInt32(kFieldState, (int32)state);
+	_AddProtection(message);
 	message->AddString(kFieldBackend, fBackend->BackendName());
 	fBackend->Stats().Archive(message);
 
@@ -513,6 +578,11 @@ SotoportegoServer::_FillStatus(BMessage* message)
 	BString remoteIP = fBackend->RemoteIP();
 	if (remoteIP.Length() > 0)
 		message->AddString(kFieldRemoteIP, remoteIP);
+
+	if (state == VPN_STATE_CONNECTED && fExitCountry.Length() > 0)
+		message->AddString(kFieldCountry, fExitCountry);
+	if (state == VPN_STATE_CONNECTED && fExitIP.Length() > 0)
+		message->AddString(kFieldExternalIP, fExitIP);
 
 	// Peer list (Tailscale); a no-op for backends without peers.
 	fBackend->FillPeers(*message);
@@ -538,6 +608,8 @@ SotoportegoServer::_FillStatus(BMessage* message)
 void
 SotoportegoServer::_EnrichForBroadcast(BMessage* message)
 {
+	_AddProtection(message);
+
 	// Only adds fields that aren't already present, since the backend may
 	// have set some of them (e.g. localIP/remoteIP). The map-relevant ones
 	// (home position, connected host) the backend never knows about.
@@ -571,7 +643,7 @@ SotoportegoServer::_EnrichForBroadcast(BMessage* message)
 void
 SotoportegoServer::_KickHomeGeoLookup()
 {
-	if (fHomeLookupInFlight)
+	if (!fLookupAllowed || fHomeLookupInFlight)
 		return;
 	// Only resolve the home location when we are not currently routing
 	// through a VPN -- otherwise ip-api answers with the VPN exit address
@@ -589,6 +661,8 @@ void
 SotoportegoServer::_HandleHomeGeoResult(BMessage* message)
 {
 	fHomeLookupInFlight = false;
+	if (!fLookupAllowed)
+		return;
 
 	const char* country = NULL;
 	const char* ip = NULL;
@@ -647,7 +721,19 @@ SotoportegoServer::_HandleSaveProfile(BMessage* message)
 	// user moving or deleting the file they imported from.
 	_StageImportedConfig(profile);
 
-	status_t result = fProfiles.Save(profile);
+	BString oldName;
+	status_t result;
+	if (message->FindString(kFieldProfileOldName, &oldName) == B_OK
+			&& oldName.Length() > 0) {
+		result = fProfiles.Replace(oldName.String(), profile);
+		// The next attempt has to use the new settings.
+		if (result == B_OK && fReconnectProfile.GetString(kFieldProfileName, "")
+				== oldName) {
+			fReconnectProfile.MakeEmpty();
+			profile.Archive(&fReconnectProfile);
+		}
+	} else
+		result = fProfiles.Save(profile);
 	if (result != B_OK) {
 		printf("[server] save-profile '%s' failed: %s\n",
 			profile.fName.String(), strerror(result));
@@ -687,9 +773,22 @@ SotoportegoServer::_StageImportedConfig(VPNProfile& profile)
 	// hash of the full name keeps two profiles whose names scrub to the same
 	// string from clobbering each other's copy.
 	BString safe = sanitize_filename(profile.fName.String(), "profile");
-	safe << "-" << name_hash(profile.fName.String()) << ".ovpn";
-	BPath dest(dir.Path());
-	dest.Append(safe.String());
+	safe << "-" << name_hash(profile.fName.String());
+	BPath dest;
+	bool taken = true;
+	for (int32 number = 1; taken; number++) {
+		BString file(safe);
+		if (number > 1)
+			file << "-" << number;
+		file << ".ovpn";
+		dest.SetTo(dir.Path(), file.String());
+		// Another profile has it when it was renamed since.
+		taken = false;
+		for (size_t i = 0; i < fProfiles.Count(); i++) {
+			taken = taken || (fProfiles.At(i).fName != profile.fName
+				&& fProfiles.At(i).fConfigPath == dest.Path());
+		}
+	}
 
 	BFile src(profile.fConfigPath.String(), B_READ_ONLY);
 	if (src.InitCheck() != B_OK) {
@@ -871,6 +970,15 @@ SotoportegoServer::_HandleStatusForNotification(BMessage* message)
 
 	if (newState == previous)
 		return;
+	_LogState(newState, previous, message);
+	if (newState == VPN_STATE_CONNECTED) {
+		fExpected = true;
+		_NoteUse();
+	}
+	if (newState != VPN_STATE_CONNECTED) {
+		fExitCountry = "";
+		fExitIP = "";
+	}
 
 	// A live session just left Connected without the user asking: say so.
 	// The tunnel is no longer guaranteed to carry traffic, and staying
@@ -880,6 +988,9 @@ SotoportegoServer::_HandleStatusForNotification(BMessage* message)
 				|| newState == VPN_STATE_CONNECTING
 				|| newState == VPN_STATE_AUTHENTICATING)) {
 		fSessionDropped = true;
+		// The backend tries again by itself, but the profile doesn't want it.
+		if (!fReconnectArmed)
+			fBackend->Disconnect();
 		_PostNotification("Sotoportego",
 			"VPN connection lost. Reconnecting...",
 			B_IMPORTANT_NOTIFICATION);
@@ -914,7 +1025,10 @@ SotoportegoServer::_HandleStatusForNotification(BMessage* message)
 			// Ask ip-api what country we appear to come from now that
 			// traffic flows through the tunnel. The answer arrives later
 			// as kMsgCountryResult.
-			GeoLookup::BackgroundLookup(BMessenger(this), kMsgCountryResult);
+			if (fLookupAllowed) {
+				GeoLookup::BackgroundLookup(BMessenger(this),
+					kMsgCountryResult);
+			}
 			break;
 		}
 
@@ -980,7 +1094,9 @@ SotoportegoServer::_ArmReconnect(const BMessage* connectMessage,
 	fReconnectUser = (user != NULL) ? user : "";
 	fReconnectPass = (pass != NULL) ? pass : "";
 	fUserInitiatedDisconnect = false;
-	fReconnectArmed = true;
+	fExpected = false;
+	fRoutesRemoved = 0;
+	fReconnectArmed = fReconnectProfile.GetBool(kFieldProfileReconnect, true);
 	fReconnectAttempt = 0;
 }
 
@@ -1007,6 +1123,9 @@ SotoportegoServer::_StartReconnectCountdown()
 	_CancelReconnect();		// drop any stale timer first
 	fReconnectAttempt++;
 	fReconnectSecondsLeft = reconnect_delay_seconds(fReconnectAttempt);
+	BString text;
+	text << fReconnectAttempt << "/" << kReconnectMaxAttempts;
+	_AddEvent(VPN_EVENT_RETRY, text.String());
 
 	BMessage tick(kMsgReconnectTick);
 	fReconnectTimer = new BMessageRunner(BMessenger(this), &tick, 1000000LL);
@@ -1035,6 +1154,7 @@ SotoportegoServer::_HandleReconnectTick()
 	if (!RouteTable::HasDefault()) {
 		if (!fReconnectWaitsForNetwork) {
 			fReconnectWaitsForNetwork = true;
+			_AddEvent(VPN_EVENT_WAITING);
 			_BroadcastReconnecting();
 		}
 		return;
@@ -1105,7 +1225,7 @@ SotoportegoServer::_HandleCountryResult(BMessage* message)
 	// The lookup may have failed silently; in that case we keep the
 	// original "Connected to ..." text rather than overwrite it with
 	// something less informative.
-	if (fLastState != VPN_STATE_CONNECTED)
+	if (fLastState != VPN_STATE_CONNECTED || !fLookupAllowed)
 		return;
 
 	const char* country = NULL;
@@ -1142,13 +1262,211 @@ SotoportegoServer::_HandleCountryResult(BMessage* message)
 	// surface the country / external IP in their own UI. Reuses
 	// _FillStatus so the payload looks like any other status broadcast
 	// plus the geo fields.
+	fExitCountry = country;
+	fExitIP = externalIP;
 	BMessage update(kMsgStatusUpdate);
 	_FillStatus(&update);
-	if (country[0] != '\0')
-		update.AddString(kFieldCountry, country);
-	if (externalIP[0] != '\0')
-		update.AddString(kFieldExternalIP, externalIP);
 	_Broadcast(&update);
+}
+
+
+void
+SotoportegoServer::_HandleSetLookupAllowed(BMessage* message)
+{
+	if (message->FindBool(kFieldLookupAllowed, &fLookupAllowed) != B_OK)
+		return;
+	fLookupDecided = true;
+	_SaveSettings();
+
+	if (!fLookupAllowed) {
+		fHomeCountry = "";
+		fHomeIP = "";
+		fHomeLat = 0.0f;
+		fHomeLon = 0.0f;
+		fExitCountry = "";
+		fExitIP = "";
+	} else if (fLastState == VPN_STATE_CONNECTED)
+		GeoLookup::BackgroundLookup(BMessenger(this), kMsgCountryResult);
+	else
+		_KickHomeGeoLookup();
+
+	BMessage update(kMsgStatusUpdate);
+	_FillStatus(&update);
+	_Broadcast(&update);
+}
+
+
+void
+SotoportegoServer::_LoadSettings()
+{
+	BPath path;
+	if (find_directory(B_USER_SETTINGS_DIRECTORY, &path) != B_OK
+			|| path.Append(kServerSettings) != B_OK) {
+		return;
+	}
+	BFile file(path.Path(), B_READ_ONLY);
+	BMessage settings;
+	if (file.InitCheck() != B_OK || settings.Unflatten(&file) != B_OK)
+		return;
+	fLookupDecided = settings.FindBool(kFieldLookupAllowed, &fLookupAllowed)
+		== B_OK;
+}
+
+
+void
+SotoportegoServer::_SaveSettings() const
+{
+	BPath path;
+	BPath directory;
+	if (find_directory(B_USER_SETTINGS_DIRECTORY, &path) != B_OK
+			|| path.Append(kServerSettings) != B_OK
+			|| path.GetParent(&directory) != B_OK
+			|| create_directory(directory.Path(), 0755) != B_OK) {
+		return;
+	}
+	BMessage settings;
+	if (fLookupDecided)
+		settings.AddBool(kFieldLookupAllowed, fLookupAllowed);
+	BFile file(path.Path(), B_WRITE_ONLY | B_CREATE_FILE | B_ERASE_FILE);
+	if (file.InitCheck() != B_OK || settings.Flatten(&file) != B_OK)
+		fprintf(stderr, "[server] could not save the settings\n");
+}
+
+
+bool
+SotoportegoServer::_UpdateProtection()
+{
+	if (fBackend == NULL)
+		return false;
+	fProtectionLooked = system_time();
+	Protection now;
+	now.LookAtSystem();
+	now.Judge(fBackend->State(), fBackend->CarriesAll(), fExpected);
+	bool changed = now != fProtection;
+	if (now.level != fProtection.level)
+		printf("[server] protection: %s\n", protection_name(now.level));
+	fProtection = now;
+	return changed;
+}
+
+
+void
+SotoportegoServer::_AddProtection(BMessage* message) const
+{
+	fProtection.Archive(*message);
+	message->SetInt32(kFieldRoutesRemoved, fRoutesRemoved);
+	BString carrier;
+	if (fBackend != NULL)
+		carrier = fBackend->Carrier();
+	message->SetString(kFieldCarrier, carrier);
+	if (fLookupDecided)
+		message->SetBool(kFieldLookupAllowed, fLookupAllowed);
+	if (fReconnectTimer != NULL) {
+		message->SetInt32(kFieldRetrySeconds,
+			fReconnectWaitsForNetwork ? -1 : fReconnectSecondsLeft);
+	}
+	if (fReconnectAttempt > 0) {
+		BString attempt;
+		attempt << fReconnectAttempt << "/" << kReconnectMaxAttempts;
+		message->SetString(kFieldRetryAttempt, attempt);
+	}
+}
+
+
+void
+SotoportegoServer::_HandleProtectionTick()
+{
+	// Without a session only the interface of a client looks at it.
+	if (!fExpected && fBackend->State() == VPN_STATE_DISCONNECTED)
+		return;
+	if (system_time() - fProtectionLooked < kProtectionInterval / 2
+			|| !_UpdateProtection()) {
+		return;
+	}
+	BMessage update(kMsgProtectionUpdate);
+	_AddProtection(&update);
+	_Broadcast(&update);
+}
+
+
+void
+SotoportegoServer::_AddEvent(VPNEvent event, const char* text)
+{
+	Event entry;
+	entry.event = event;
+	entry.time = time(NULL);
+	entry.text = text;
+	if (fEvents.size() >= kMaxEvents)
+		fEvents.erase(fEvents.begin());
+	fEvents.push_back(entry);
+
+	BMessage message(kMsgEvents);
+	message.AddInt32(kFieldEvent, entry.event);
+	message.AddInt64(kFieldEventTime, entry.time);
+	message.AddString(kFieldEventText, entry.text);
+	_Broadcast(&message);
+}
+
+
+void
+SotoportegoServer::_LogState(VPNState state, VPNState previous,
+	const BMessage* message)
+{
+	// The attempts of the server itself are logged where they are counted.
+	if (previous == VPN_STATE_CONNECTED && state != VPN_STATE_DISCONNECTED)
+		_AddEvent(VPN_EVENT_LOST);
+
+	switch (state) {
+		case VPN_STATE_CONNECTING:
+			if (previous == VPN_STATE_DISCONNECTED
+					|| previous == VPN_STATE_ERROR) {
+				_AddEvent(VPN_EVENT_CONNECTING,
+					fReconnectProfile.GetString(kFieldProfileServer, ""));
+			}
+			break;
+		case VPN_STATE_CONNECTED:
+			_AddEvent(VPN_EVENT_CONNECTED,
+				message->GetString(kFieldRemoteIP, ""));
+			_UpdateProtection();
+			if (fProtection.dnsInside || fBackend->CarriesAll()) {
+				BString servers;
+				for (size_t i = 0; i < fProtection.dnsServers.size(); i++) {
+					servers << (i > 0 ? ", " : "")
+						<< fProtection.dnsServers[i];
+				}
+				_AddEvent(fProtection.dnsInside
+					? VPN_EVENT_DNS : VPN_EVENT_NO_DNS, servers.String());
+			}
+			break;
+		case VPN_STATE_AUTHENTICATING:
+			_AddEvent(VPN_EVENT_AUTHENTICATING);
+			break;
+		case VPN_STATE_DISCONNECTED:
+			_AddEvent(VPN_EVENT_DISCONNECTED);
+			break;
+		case VPN_STATE_ERROR:
+			_AddEvent(VPN_EVENT_ERROR, message->GetString(kFieldDetail, ""));
+			break;
+		default:
+			break;
+	}
+}
+
+
+// Remembers when the saved profile was used.
+void
+SotoportegoServer::_NoteUse()
+{
+	const char* name = fReconnectProfile.GetString(kFieldProfileName, "");
+	for (size_t i = 0; i < fProfiles.Count(); i++) {
+		if (fProfiles.At(i).fName != name)
+			continue;
+		VPNProfile profile = fProfiles.At(i);
+		profile.fLastUsed = time(NULL);
+		if (fProfiles.Save(profile) == B_OK)
+			_BroadcastProfileList();
+		break;
+	}
 }
 
 

@@ -30,6 +30,7 @@
 #include <OS.h>
 #include <String.h>
 
+#include "Protection.h"
 #include "VPNProfile.h"
 #include "VPNProtocol.h"
 #include "VPNState.h"
@@ -320,6 +321,17 @@ SotoportegoCLI::_PrintStatus(const BMessage* status)
 	status->FindString(kFieldRemoteIP, &remoteIP);
 
 	printf("state:   %s\n", vpn_state_name((VPNState)state));
+	if (status->HasInt32(kFieldProtection)) {
+		Protection protection;
+		protection.Unarchive(*status);
+		printf("protect: %s\n", protection_name(protection.level));
+		printf("dns:     %s", protection.dnsInside ? "inside" : "outside");
+		for (size_t i = 0; i < protection.dnsServers.size(); i++)
+			printf(" %s", protection.dnsServers[i].String());
+		printf("\n");
+		for (size_t i = 0; i < protection.networks.size(); i++)
+			printf("network: %s\n", protection.networks[i].String());
+	}
 	if (backend != NULL && *backend != '\0')
 		printf("backend: %s\n", backend);
 	if (localIP != NULL && *localIP != '\0')
@@ -433,6 +445,16 @@ SotoportegoCLI::MessageReceived(BMessage* message)
 			}
 			break;
 		}
+
+		case kMsgProtectionUpdate:
+			if (fCmd == CMD_WATCH) {
+				Protection protection;
+				protection.Unarchive(*message);
+				printf("[watch] protection: %s\n",
+					protection_name(protection.level));
+				fflush(stdout);
+			}
+			break;
 
 		case kMsgWatchDone:
 			printf("[cli] watch window elapsed\n");

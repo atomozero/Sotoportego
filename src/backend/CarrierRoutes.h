@@ -43,6 +43,13 @@ public:
 	// Puts everything back that was taken out.
 			void				Restore();
 
+	// The tunnel of the session, so that a crash doesn't leave it behind.
+			void				SetTunnel(const BString& iface);
+
+	// The interface whose default route Remove() took out since the last call,
+	// or an empty string.
+			BString				TakeRemoved();
+
 	// Finds the gateway to reach the VPN server through. The given one is kept
 	// for as long as its network is connected. When another one has to be
 	// used, it replaces the given one and the result is true.
@@ -64,6 +71,8 @@ private:
 			std::vector<BString>	fServerAddresses;
 			BString				fServerGateway;
 			BString				fServerIface;
+			BString				fTunnel;
+			BString				fLastRemoved;
 };
 
 

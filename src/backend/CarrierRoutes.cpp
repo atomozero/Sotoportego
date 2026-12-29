@@ -56,7 +56,9 @@ CarrierRoutes::CarrierRoutes()
 	fRemoved(),
 	fServerAddresses(),
 	fServerGateway(),
-	fServerIface()
+	fServerIface(),
+	fTunnel(),
+	fLastRemoved()
 {
 }
 
@@ -77,6 +79,7 @@ CarrierRoutes::Remove(bool ipv4, bool ipv6)
 		return true;
 
 	_Remember(found);
+	fLastRemoved = found[0].iface;
 	for (size_t i = 0; i < found.size(); i++)
 		TunDevice::DeleteDefaultRoute(found[i]);
 
@@ -103,19 +106,36 @@ CarrierRoutes::SetServerRoutes(const std::vector<BString>& addresses,
 	fServerAddresses = addresses;
 	fServerGateway = gateway;
 	fServerIface = iface;
-	if (!fRemoved.empty())
-		_Save();
+	_Save();
+}
+
+
+void
+CarrierRoutes::SetTunnel(const BString& iface)
+{
+	fTunnel = iface;
+	_Save();
+}
+
+
+BString
+CarrierRoutes::TakeRemoved()
+{
+	BString iface(fLastRemoved);
+	fLastRemoved = "";
+	return iface;
 }
 
 
 void
 CarrierRoutes::Restore()
 {
-	if (fRemoved.empty())
-		return;
-	_PutBack(fRemoved);
+	if (!fRemoved.empty())
+		_PutBack(fRemoved);
 	fRemoved.clear();
 	fServerAddresses.clear();
+	fTunnel = "";
+	fLastRemoved = "";
 
 	BPath path;
 	if (_FilePath(path) == B_OK)
@@ -173,6 +193,15 @@ CarrierRoutes::RecoverIfCrashed()
 				};
 				TunDevice::RunIfconfig(argv, true);
 			}
+		}
+
+		BString tunnel;
+		if (record.FindString("tunnel", &tunnel) == B_OK
+				&& TunDevice::IsTunInterface(tunnel)) {
+			const char* const argv[] = {
+				"ifconfig", "--delete", tunnel.String(), NULL
+			};
+			TunDevice::RunIfconfig(argv, true);
 		}
 
 		RouteList routes;
@@ -238,6 +267,8 @@ CarrierRoutes::_Save() const
 
 	BMessage record;
 	record.AddInt64("bootTime", boot_time());
+	if (fTunnel.Length() > 0)
+		record.AddString("tunnel", fTunnel);
 	for (size_t i = 0; i < fRemoved.size(); i++) {
 		record.AddString("iface", fRemoved[i].iface);
 		record.AddString("gateway", fRemoved[i].gateway);

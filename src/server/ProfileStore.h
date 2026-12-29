@@ -43,6 +43,11 @@ public:
 	// not the profile existed.
 			status_t			Delete(const char* name);
 
+	// Replaces the profile called `oldName`, whose name may change with it.
+	// B_NAME_IN_USE when another profile has the new one.
+			status_t			Replace(const char* oldName,
+									const VPNProfile& profile);
+
 			size_t				Count() const { return fProfiles.size(); }
 			const VPNProfile&	At(size_t index) const
 									{ return fProfiles[index]; }

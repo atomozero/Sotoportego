@@ -17,6 +17,7 @@
 #include <sys/socket.h>
 #include <sys/time.h>
 
+#include <Autolock.h>
 #include <Messenger.h>
 
 #include "RouteTable.h"
@@ -1238,6 +1239,7 @@ TailscaleBackend::_BringUpTun(const char* selfIPv4)
 	TunDevice::RunIfconfig(mtu);	// best-effort
 	fTunInterface = iface;
 	fTunNode = node;
+	fCarrierRoutes.SetTunnel(iface);
 	fTunSelfIP = selfIPv4;	// on-link next hop for subnet routes
 	printf("[tailscale] tun %s up with %s/10\n", iface.String(), selfIPv4);
 }
@@ -1314,6 +1316,23 @@ TailscaleBackend::_TeardownRoutes()
 		};
 		TunDevice::RunRoute(del);
 	}
+}
+
+
+bool
+TailscaleBackend::CarriesAll() const
+{
+	// Also before the routes are there: the user counts on it from now on.
+	BAutolock guard(fSessionLock);
+	return fDesiredExitNode.Length() > 0;
+}
+
+
+BString
+TailscaleBackend::Carrier() const
+{
+	BAutolock guard(fSessionLock);
+	return fExitOrigGatewayIface;
 }
 
 
@@ -1422,11 +1441,12 @@ TailscaleBackend::_EnableExitNode(const char* nodeKeyHex)
 	fCarrierRoutes.SetServerRoutes(carve, gw, iface);
 	_WatchExitRoutes();
 
+	fCarrierRoutes.TakeRemoved();
 	fExitOrigGateway = gw;
-	fExitOrigGatewayIface = iface;
 	fExitDefaultReplaced = true;
 	fExitCarveouts = carve;
 	fSessionLock.Lock();		// FillPeers (looper thread) reads fActiveExitNode
+	fExitOrigGatewayIface = iface;
 	fActiveExitNode = nodeKeyHex;
 	fSessionLock.Unlock();
 	printf("[tailscale] exit node enabled: %s (%u carve-outs, default via %s)\n",
@@ -1446,6 +1466,7 @@ TailscaleBackend::_DisableExitNode()
 		};
 		TunDevice::RunRoute(drop);
 		fCarrierRoutes.Restore();
+		fCarrierRoutes.SetTunnel(fTunInterface);
 	}
 	for (size_t i = 0; i < fExitCarveouts.size(); i++) {
 		TunDevice::DeleteHostRoute(fExitCarveouts[i], fExitOrigGateway,
@@ -1456,9 +1477,9 @@ TailscaleBackend::_DisableExitNode()
 	fExitHostIPs.clear();
 	fExitDerpHost = "";
 	fExitOrigGateway = "";
-	fExitOrigGatewayIface = "";
 	fExitDefaultReplaced = false;
 	fSessionLock.Lock();		// FillPeers (looper thread) reads fActiveExitNode
+	fExitOrigGatewayIface = "";
 	fActiveExitNode = "";
 	fSessionLock.Unlock();
 }
@@ -1534,12 +1555,16 @@ TailscaleBackend::_WatchExitRoutes()
 
 	if (fActiveExitNode.Length() == 0)
 		return;
+	BString removed = fCarrierRoutes.TakeRemoved();
+	if (removed.Length() > 0)
+		NotifyEvent(VPN_EVENT_ROUTE_REMOVED, removed.String());
 	BString gateway(fExitOrigGateway);
 	BString iface(fExitOrigGatewayIface);
 	bool moved = fCarrierRoutes.UpdateGateway(gateway, iface);
 	if (moved) {
 		printf("[tailscale] the network changed: now through %s on %s\n",
 			gateway.String(), iface.String());
+		NotifyEvent(VPN_EVENT_NETWORK, iface.String());
 	}
 	for (size_t i = 0; i < fExitCarveouts.size(); i++) {
 		if (moved) {
@@ -1551,10 +1576,13 @@ TailscaleBackend::_WatchExitRoutes()
 			TunDevice::AddHostRoute(fExitCarveouts[i], gateway, iface);
 		}
 	}
-	fExitOrigGateway = gateway;
-	fExitOrigGatewayIface = iface;
-	if (moved)
+	if (moved) {
+		fExitOrigGateway = gateway;
+		fSessionLock.Lock();
+		fExitOrigGatewayIface = iface;
+		fSessionLock.Unlock();
 		fCarrierRoutes.SetServerRoutes(fExitCarveouts, gateway, iface);
+	}
 }
 
 
@@ -1572,6 +1600,7 @@ TailscaleBackend::_TeardownTun()
 	const char* argv[] = { "ifconfig", "--delete", fTunInterface.String(),
 		NULL };
 	TunDevice::RunIfconfig(argv, true);
+	fCarrierRoutes.Restore();
 	fTunInterface = "";
 	fTunNode = "";
 	fTunSelfIP = "";

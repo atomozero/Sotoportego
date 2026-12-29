@@ -12,7 +12,9 @@
 #include <Messenger.h>
 #include <String.h>
 
+#include "Protection.h"
 #include "ProfileStore.h"
+#include "VPNProtocol.h"
 #include "VPNState.h"
 
 class VPNBackend;
@@ -101,6 +103,24 @@ private:
 			void				_HandleCountryResult(BMessage* message);
 			void				_HandleHomeGeoResult(BMessage* message);
 			void				_KickHomeGeoLookup();
+	// Asks where we are, as the position is allowed to be looked up at all.
+			void				_HandleSetLookupAllowed(BMessage* message);
+			void				_LoadSettings();
+			void				_SaveSettings() const;
+
+	// Compares the system with what the session promises. True when the
+	// answer is another one than before.
+			bool				_UpdateProtection();
+			void				_AddProtection(BMessage* message) const;
+	// Once a second while there is something to watch over.
+			void				_HandleProtectionTick();
+
+	// Remembers something that happened and tells the clients.
+			void				_AddEvent(VPNEvent event,
+									const char* text = "");
+			void				_LogState(VPNState state, VPNState previous,
+									const BMessage* message);
+			void				_NoteUse();
 			void				_PostNotification(const char* title,
 									const char* content, int32 type = 0);
 
@@ -165,6 +185,27 @@ private:
 	// Guard against multiple in-flight home lookups (the disconnect path
 	// can fire several times in a row).
 			bool					fHomeLookupInFlight;
+	// The user's answer to whether ip-api.com may be asked; not before one.
+			bool					fLookupDecided;
+			bool					fLookupAllowed;
+	// What the last lookup inside the tunnel said, for later subscribers.
+			BString					fExitCountry;
+			BString					fExitIP;
+
+			Protection				fProtection;
+	// A session was up, and the user didn't end it: until it is back, what
+	// leaves is not what the user expects.
+			bool					fExpected;
+			bigtime_t				fProtectionLooked;
+			BMessageRunner*			fProtectionTimer;
+			int32					fRoutesRemoved;
+	// The last things that happened, each with the fields of kMsgEvents.
+			struct Event {
+				VPNEvent			event;
+				int64				time;
+				BString				text;
+			};
+			std::vector<Event>		fEvents;
 
 	// VPNGate catalogue cache. Held as a fully-formed kMsgVPNGateList
 	// message so a cache hit is just a SendMessage, no copying. Empty

@@ -12,6 +12,7 @@
 
 #include "VPNProfile.h"
 #include "VPNState.h"
+#include "VPNProtocol.h"
 #include "VPNStats.h"
 
 class BMessage;
@@ -51,6 +52,14 @@ public:
 	virtual	BString				LocalIP() const { return BString(); }
 	virtual	BString				RemoteIP() const { return BString(); }
 
+	// Whether the session is meant to carry all traffic. The server compares it
+	// with the routing table, see Protection.h.
+	virtual	bool				CarriesAll() const { return false; }
+
+	// The network interface the tunnel's own packets leave through, or an
+	// empty string when the backend didn't have to choose one.
+	virtual	BString				Carrier() const { return BString(); }
+
 	// Fold the current peer list into a status message (one nested kFieldPeer
 	// per peer). Only meshy backends (Tailscale) have peers; the default is a
 	// no-op.
@@ -89,6 +98,8 @@ protected:
 			void				NotifyStateChanged(VPNState state,
 									const char* detail = NULL);
 			void				NotifyStats(const VPNStats& stats);
+			void				NotifyEvent(VPNEvent event,
+									const char* text = "");
 
 			BMessenger			fObserver;
 };

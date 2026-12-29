@@ -60,7 +60,8 @@ SRCS = \
 	../backend/tailscale/TSBackoff.cpp \
 	../backend/tailscale/TSRoutes.cpp \
 	../common/OpenVPNConfigParser.cpp \
-	../common/OpenVPNDns.cpp \
+	../common/OpenVPNOptions.cpp \
+	../common/Protection.cpp \
 	../common/RouteTable.cpp \
 	../common/WireGuardConfigParser.cpp \
 	../common/WireGuardRoutes.cpp \
