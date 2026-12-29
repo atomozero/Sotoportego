@@ -269,6 +269,10 @@ SotoportegoServer::MessageReceived(BMessage* message)
 				if (event == VPN_EVENT_ROUTE_REMOVED)
 					fRoutesRemoved++;
 				_AddEvent((VPNEvent)event, text.String());
+				// The count of removed routes, or the network used.
+				BMessage update(kMsgProtectionUpdate);
+				_AddProtection(&update);
+				_Broadcast(&update);
 			}
 			break;
 		}
@@ -457,20 +461,25 @@ SotoportegoServer::_HandleDisconnect(BMessage* /*message*/)
 	fUserInitiatedDisconnect = true;
 	fExpected = false;
 	bool wasReconnecting = (fReconnectTimer != NULL);
+	bool wasIdle = fBackend == NULL
+		|| fBackend->State() == VPN_STATE_DISCONNECTED
+		|| fBackend->State() == VPN_STATE_ERROR;
 	_CancelReconnect();
 
 	if (fBackend != NULL)
 		fBackend->Disconnect();
 
-	// If we were mid-countdown the backend is already Disconnected and won't
-	// emit a fresh event, so tell clients ourselves that we've stopped.
-	if (wasReconnecting) {
+	// Mid-countdown, or after a drop that isn't followed by another attempt,
+	// the backend is already Disconnected and won't emit a fresh event: tell
+	// clients ourselves that the session isn't wanted any more.
+	if (wasReconnecting || wasIdle) {
 		BMessage upd(kMsgStatusUpdate);
 		upd.AddInt32(kFieldState, VPN_STATE_DISCONNECTED);
 		_UpdateProtection();
 		_EnrichForBroadcast(&upd);
 		_Broadcast(&upd);
-		_AddEvent(VPN_EVENT_DISCONNECTED);
+		if (wasReconnecting)
+			_AddEvent(VPN_EVENT_DISCONNECTED);
 		fLastState = VPN_STATE_DISCONNECTED;
 		fConnectedHost = "";
 	}
@@ -742,6 +751,7 @@ SotoportegoServer::_HandleSaveProfile(BMessage* message)
 	_StageImportedConfig(profile);
 
 	BString oldName;
+	bool live = false;
 	status_t result;
 	if (message->FindString(kFieldProfileOldName, &oldName) == B_OK
 			&& oldName.Length() > 0) {
@@ -751,6 +761,8 @@ SotoportegoServer::_HandleSaveProfile(BMessage* message)
 				== oldName) {
 			fReconnectProfile.MakeEmpty();
 			profile.Archive(&fReconnectProfile);
+			fReconnectArmed = profile.fReconnect;
+			live = true;
 		}
 	} else
 		result = fProfiles.Save(profile);
@@ -763,6 +775,15 @@ SotoportegoServer::_HandleSaveProfile(BMessage* message)
 	printf("[server] saved profile '%s' (%zu total)\n",
 		profile.fName.String(), fProfiles.Count());
 	_BroadcastProfileList();
+
+	// Clients know the session by the name of its profile.
+	if (live && fBackend != NULL && (fReconnectTimer != NULL
+			|| (fBackend->State() != VPN_STATE_DISCONNECTED
+				&& fBackend->State() != VPN_STATE_ERROR))) {
+		BMessage update(kMsgStatusUpdate);
+		_FillStatus(&update);
+		_Broadcast(&update);
+	}
 }
 
 
@@ -1024,8 +1045,10 @@ SotoportegoServer::_HandleStatusForNotification(BMessage* message)
 		if (!fReconnectArmed)
 			fBackend->Disconnect();
 		_PostNotification("Sotoportego",
-			B_TRANSLATE("The VPN connection was lost. Connecting again"
-				B_UTF8_ELLIPSIS),
+			fReconnectArmed
+				? B_TRANSLATE("The VPN connection was lost. Connecting again"
+					B_UTF8_ELLIPSIS)
+				: B_TRANSLATE("The VPN connection was lost."),
 			B_IMPORTANT_NOTIFICATION);
 	}
 

@@ -1,4 +1,4 @@
-1	italian	x-vnd.VePro-Sotoportego	1920361357
+1	italian	x-vnd.VePro-Sotoportego	1303402909
 No peers in this network	Tailscale		Nessun dispositivo in questa rete
 Events	Statistics		Eventi
 Connects again, but meanwhile traffic leaves	Status		Si riconnette, ma intanto il traffico esce
@@ -16,6 +16,7 @@ available	Tailscale	exit node	disponibile
 The servers of the VPN	Main window		I server della VPN
 %d s	Units		%d s
 Replace	Main window		Sostituisci
+The Sotoportego service has stopped. Don't rely on the VPN until it runs again.	Status		Il servizio di Sotoportego si è fermato. Non contare sulla VPN finché non riparte.
 Forget the saved password of \"%name%\"?\n\nYou will be asked for it the next time you connect.	Main window		Dimenticare la password salvata di \"%name%\"?\n\nTi verrà chiesta alla prossima connessione.
 Cancel	Main window		Annulla
 Tailscale IP	Tailscale		IP Tailscale
@@ -110,8 +111,8 @@ Traffic stopped	Status		Traffico fermo
 What the profile asks for	Edit connection		Quello che chiede il profilo
 Name	Main window		Nome
 Remember the password	Sign in		Ricorda la password
-Opening the sign-in page in your browser	Main window		Apro la pagina di accesso nel browser
 Icon in the Deskbar	Main window		Icona nella Deskbar
+Opening the sign-in page in your browser	Main window		Apro la pagina di accesso nel browser
 now	Main window	last use of a connection	adesso
 %d d %d h	Units		%d g %d h
 %name% connections	Main window		%name% connessioni
@@ -133,6 +134,7 @@ Any	Servers	protocol	Qualsiasi
 Could not add the icon to the Deskbar: %name%	Main window		Impossibile aggiungere l'icona alla Deskbar: %name%
 Signing in	Status		Accesso
 Server:	Edit connection		Server:
+The changes were not saved: the Sotoportego service has stopped.	Main window		Le modifiche non sono state salvate: il servizio di Sotoportego si è fermato.
 %d h %d min	Units		%d h %d min
 What happened	Statistics		Cosa è successo
 Another connection has this name already.	Edit connection		Un'altra connessione ha già questo nome.
@@ -146,12 +148,13 @@ User name:	Sign in		Nome utente:
 Exit node	Tailscale		Nodo di uscita
 nothing	Main window		niente
 Forget	Main window		Dimentica
-Create a Tailscale account…	Main window		Crea un account Tailscale…
 Connected to %name%, but no network goes through the VPN.	Status		Connesso a %name%, ma nessuna rete passa dalla VPN.
+Create a Tailscale account…	Main window		Crea un account Tailscale…
 Connected to %text%	Statistics		Connesso a %text%
 Names (DNS)	Edit connection		Nomi (DNS)
 Connect when Sotoportego starts	Edit connection		Connetti all'avvio di Sotoportego
 Connected to %name%, but traffic is leaving outside the VPN.	Status		Connesso a %name%, ma il traffico esce fuori dalla VPN.
+The Sotoportego service has stopped	Main window		Il servizio di Sotoportego si è fermato
 All traffic	Edit connection		Tutto il traffico
 %d min	Units		%d min
 Connect	Main window		Connetti
@@ -230,8 +233,8 @@ Names (DNS)	Status		Nomi (DNS)
 Those of my network	Edit connection		Quelli della mia rete
 (no connections)	Deskbar		(nessuna connessione)
 Disconnected	Statistics		Disconnesso
-Protocol:	Servers		Protocollo:
 Connected to %name%. Names are still looked up outside the VPN.	Status		Connesso a %name%. Le richieste DNS escono ancora fuori dalla VPN.
+Protocol:	Servers		Protocollo:
 Signing in	Statistics		Accesso
 Public server from the map	Main window		Server pubblico dalla mappa
 User name:	Edit connection		Nome utente:
@@ -281,6 +284,7 @@ Sign in to %name%	Sign in		Accesso a %name%
 Map images on or off	Main window		Immagini della mappa sì/no
 IP in the tunnel	Main window		IP nel tunnel
 relay	Tailscale	path to a peer	relay
+Start again	Main window		Riavvia
 You are here	Servers		Sei qui
 Connecting	Main window		Connessione
 next attempt in %name% s	Status		prossimo tentativo tra %name% s
@@ -288,5 +292,6 @@ next attempt in %name% s	Status		prossimo tentativo tra %name% s
 The connection needs a name.	Edit connection		La connessione ha bisogno di un nome.
 Edit…	Main window		Modifica…
 %name% was not made by Sotoportego, so it stays.	Main window		%name% non è stato creato da Sotoportego, quindi resta.
+Not known	Status		Non si sa
 Who runs the network sees the names you look up	Edit connection		Chi gestisce la rete vede i nomi che cerchi
 Some networks only	Status		Solo alcune reti

@@ -42,6 +42,7 @@ joined(const std::vector<BString>& items)
 
 SessionStatus::SessionStatus()
 	:
+	serviceLost(false),
 	state(VPN_STATE_DISCONNECTED),
 	protection(),
 	detail(),
@@ -64,8 +65,21 @@ SessionStatus::SessionStatus()
 
 
 void
+SessionStatus::SetServiceLost()
+{
+	bool decided = lookupDecided;
+	bool allowed = lookupAllowed;
+	*this = SessionStatus();
+	serviceLost = true;
+	lookupDecided = decided;
+	lookupAllowed = allowed;
+}
+
+
+void
 SessionStatus::Update(const BMessage& message)
 {
+	serviceLost = false;
 	protection.Unarchive(message);
 	routesRemoved = message.GetInt32(kFieldRoutesRemoved, routesRemoved);
 	carrier = message.GetString(kFieldCarrier, carrier);
@@ -124,6 +138,8 @@ SessionStatus::HasSession() const
 Tone
 SessionStatus::StatusTone() const
 {
+	if (serviceLost)
+		return TONE_WARNING;
 	switch (protection.level) {
 		case PROTECTION_FULL:
 			return TONE_GOOD;
@@ -142,6 +158,8 @@ SessionStatus::StatusTone() const
 BString
 SessionStatus::Label() const
 {
+	if (serviceLost)
+		return B_TRANSLATE("Not known");
 	switch (protection.level) {
 		case PROTECTION_FULL:
 			return B_TRANSLATE("Protected");
@@ -231,6 +249,10 @@ SessionStatus::_RetryText() const
 BString
 SessionStatus::Sentence() const
 {
+	if (serviceLost) {
+		return B_TRANSLATE("The Sotoportego service has stopped. Don't rely on "
+			"the VPN until it runs again.");
+	}
 	const BString& name = profile.fName;
 	bool connected = state == VPN_STATE_CONNECTED;
 	switch (protection.level) {

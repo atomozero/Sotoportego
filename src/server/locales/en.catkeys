@@ -1,6 +1,7 @@
-1	english	x-vnd.VePro-SotoportegoServer	309971685
+1	english	x-vnd.VePro-SotoportegoServer	3855405182
 Connected to %server%	Notifications		Connected to %server%
 Connected again to %server%	Notifications		Connected again to %server%
+The VPN connection was lost.	Notifications		The VPN connection was lost.
 The VPN connection was lost. Connecting again…	Notifications		The VPN connection was lost. Connecting again…
 The VPN connection failed.	Notifications		The VPN connection failed.
 The VPN is disconnected.	Notifications		The VPN is disconnected.

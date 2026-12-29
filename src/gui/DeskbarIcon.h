@@ -55,6 +55,7 @@ public:
 									bool deep = true) const;
 
 	virtual	void				AttachedToWindow();
+	virtual	void				DetachedFromWindow();
 	virtual	void				MessageReceived(BMessage* message);
 	virtual	void				MouseDown(BPoint where);
 	virtual	void				Draw(BRect updateRect);
@@ -68,6 +69,7 @@ public:
 private:
 			void				_EnsureDaemon();
 			void				_HandleStatusUpdate(BMessage* message);
+			void				_ShowStatus();
 			void				_HandleProfileList(BMessage* message);
 			void				_ShowMenu(BPoint where);
 			void				_OnMenuConnect(const BString& profileName);

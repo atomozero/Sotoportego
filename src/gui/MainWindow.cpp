@@ -445,6 +445,8 @@ MainWindow::MainWindow()
 	_UpdateAll();
 	_EnsureSubscribed();
 
+	be_roster->StartWatching(BMessenger(this), B_REQUEST_LAUNCHED);
+
 	BMessage tick(kMsgSecondTick);
 	fTicker = new BMessageRunner(BMessenger(this), &tick, 1000000);
 }
@@ -452,6 +454,7 @@ MainWindow::MainWindow()
 
 MainWindow::~MainWindow()
 {
+	be_roster->StopWatching(BMessenger(this));
 	delete fTicker;
 	delete fAutoConnectTimer;
 	delete fKeyringSlowRunner;
@@ -670,10 +673,20 @@ MainWindow::MessageReceived(BMessage* message)
 	switch (message->what) {
 		case kMsgPrimaryAction:
 			// Connects when idle, disconnects otherwise.
-			if (fStatus.IsIdle())
+			if (fStatus.serviceLost)
+				_EnsureSubscribed();
+			else if (fStatus.IsIdle())
 				_BeginConnectFlow();
 			else
 				_SendDisconnect();
+			break;
+		case B_SOME_APP_LAUNCHED:
+			// The daemon runs again; it doesn't know this window yet.
+			if (fStatus.serviceLost
+					&& BString(kServerSignature).ICompare(
+						message->GetString("be:signature", "")) == 0) {
+				_EnsureSubscribed();
+			}
 			break;
 		case kMsgConnectAction:
 		case kMsgAutomationConnect:	// hey: `Sotoportego Connect`
@@ -879,6 +892,8 @@ MainWindow::MessageReceived(BMessage* message)
 			_MaybeAutoConnect();
 			break;
 		case kMsgSecondTick:
+			if (!fStatus.serviceLost && !fServer.IsValid())
+				_HandleServiceLost();
 			fStatistics->Tick();
 			_UpdateFigures();
 			break;
@@ -916,6 +931,7 @@ MainWindow::_EnsureSubscribed()
 	}
 
 	if (!fServer.IsValid()) {
+		_HandleServiceLost();
 		show_alert(B_TRANSLATE("The Sotoportego daemon doesn't answer.\n\n"
 			"It is installed together with this program: install the package "
 			"again, or restart the computer."), B_STOP_ALERT);
@@ -929,6 +945,19 @@ MainWindow::_EnsureSubscribed()
 	BMessage status(kMsgGetStatus);
 	status.AddMessenger(kFieldClient, BMessenger(this));
 	fServer.SendMessage(&status);
+}
+
+
+void
+MainWindow::_HandleServiceLost()
+{
+	fStatus.SetServiceLost();
+	fStats = VPNStats();
+	fStatistics->SetStatus(fStatus);
+	fStatistics->SetStats(fStats);
+	fServers->SetStatus(fStatus, BMessage());
+	_UpdateAll();
+	_Note(B_TRANSLATE("The Sotoportego service has stopped"));
 }
 
 
@@ -1024,10 +1053,12 @@ MainWindow::_UpdateHeader()
 	fHeader->SetStatus(tone, label, sentence, fStatus.Note());
 
 	bool idle = fStatus.IsIdle();
-	fActionButton->SetLabel(idle ? B_TRANSLATE("Connect")
+	fActionButton->SetLabel(fStatus.serviceLost ? B_TRANSLATE("Start again")
+		: idle ? B_TRANSLATE("Connect")
 		: fStatus.state == VPN_STATE_CONNECTED ? B_TRANSLATE("Disconnect")
 		: B_TRANSLATE("Cancel"));
-	fActionButton->SetEnabled(!idle || _SelectedProfile() != NULL);
+	fActionButton->SetEnabled(!idle || fStatus.serviceLost
+		|| _SelectedProfile() != NULL);
 }
 
 
@@ -1055,7 +1086,8 @@ MainWindow::_UpdateChecks()
 		BString text;
 		Tone tone = fStatus.GetCheck((SessionStatus::Check)i, title, text);
 		// Without a session, tell what the selected connection would do.
-		if (!fStatus.HasSession() && fStatus.IsIdle() && selected != NULL)
+		if (!fStatus.HasSession() && fStatus.IsIdle() && selected != NULL
+				&& !fStatus.serviceLost)
 			text = _Preview((SessionStatus::Check)i, *selected);
 		fChecks[i]->Set(tone, title, text);
 	}
@@ -1497,6 +1529,22 @@ MainWindow::_SaveProfile(const VPNProfile& profile, const char* oldName)
 }
 
 
+// A secret belongs to the server it was given for.
+void
+MainWindow::_ForgetIfMoved(const BString& name, const VPNProfile& next)
+{
+	for (size_t i = 0; i < fProfiles.size(); i++) {
+		const VPNProfile& old = fProfiles[i];
+		if (old.fName == name && (old.fServer != next.fServer
+				|| old.fPort != next.fPort
+				|| old.fBackendType != next.fBackendType)) {
+			KeyringWorker::Forget(fKeyring, name, KeyringWorker::kPassword);
+			KeyringWorker::Forget(fKeyring, name, KeyringWorker::kAuthKey);
+		}
+	}
+}
+
+
 bool
 MainWindow::_MayReplace(const BString& name)
 {
@@ -1552,8 +1600,10 @@ MainWindow::_ImportFile(const entry_ref& ref)
 	// Older profiles take everything; new ones do what their file asks for.
 	profile.fRouting = PROFILE_ROUTING_PROFILE;
 
-	if (_MayReplace(profile.fName))
+	if (_MayReplace(profile.fName)) {
+		_ForgetIfMoved(profile.fName, profile);
 		_SaveProfile(profile, NULL);
+	}
 }
 
 
@@ -1612,7 +1662,13 @@ MainWindow::_ApplyEdit(const BMessage* message)
 	VPNProfile profile;
 	profile.Unarchive(archive);
 	BString oldName = message->GetString(kFieldProfileOldName, "");
+	if (!fServer.IsValid()) {
+		show_alert(B_TRANSLATE("The changes were not saved: the Sotoportego "
+			"service has stopped."), B_STOP_ALERT);
+		return;
+	}
 
+	_ForgetIfMoved(oldName, profile);
 	if (message->GetBool(kFieldForgetPassword, false)) {
 		KeyringWorker::Forget(fKeyring, oldName, KeyringWorker::kPassword);
 	}

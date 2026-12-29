@@ -1,4 +1,4 @@
-1	english	x-vnd.VePro-Sotoportego	1920361357
+1	english	x-vnd.VePro-Sotoportego	1303402909
 No peers in this network	Tailscale		No peers in this network
 Events	Statistics		Events
 Connects again, but meanwhile traffic leaves	Status		Connects again, but meanwhile traffic leaves
@@ -16,6 +16,7 @@ available	Tailscale	exit node	available
 The servers of the VPN	Main window		The servers of the VPN
 %d s	Units		%d s
 Replace	Main window		Replace
+The Sotoportego service has stopped. Don't rely on the VPN until it runs again.	Status		The Sotoportego service has stopped. Don't rely on the VPN until it runs again.
 Forget the saved password of \"%name%\"?\n\nYou will be asked for it the next time you connect.	Main window		Forget the saved password of \"%name%\"?\n\nYou will be asked for it the next time you connect.
 Cancel	Main window		Cancel
 Tailscale IP	Tailscale		Tailscale IP
@@ -110,8 +111,8 @@ Traffic stopped	Status		Traffic stopped
 What the profile asks for	Edit connection		What the profile asks for
 Name	Main window		Name
 Remember the password	Sign in		Remember the password
-Opening the sign-in page in your browser	Main window		Opening the sign-in page in your browser
 Icon in the Deskbar	Main window		Icon in the Deskbar
+Opening the sign-in page in your browser	Main window		Opening the sign-in page in your browser
 now	Main window	last use of a connection	now
 %d d %d h	Units		%d d %d h
 %name% connections	Main window		%name% connections
@@ -133,6 +134,7 @@ Any	Servers	protocol	Any
 Could not add the icon to the Deskbar: %name%	Main window		Could not add the icon to the Deskbar: %name%
 Signing in	Status		Signing in
 Server:	Edit connection		Server:
+The changes were not saved: the Sotoportego service has stopped.	Main window		The changes were not saved: the Sotoportego service has stopped.
 %d h %d min	Units		%d h %d min
 What happened	Statistics		What happened
 Another connection has this name already.	Edit connection		Another connection has this name already.
@@ -146,12 +148,13 @@ User name:	Sign in		User name:
 Exit node	Tailscale		Exit node
 nothing	Main window		nothing
 Forget	Main window		Forget
-Create a Tailscale account…	Main window		Create a Tailscale account…
 Connected to %name%, but no network goes through the VPN.	Status		Connected to %name%, but no network goes through the VPN.
+Create a Tailscale account…	Main window		Create a Tailscale account…
 Connected to %text%	Statistics		Connected to %text%
 Names (DNS)	Edit connection		Names (DNS)
 Connect when Sotoportego starts	Edit connection		Connect when Sotoportego starts
 Connected to %name%, but traffic is leaving outside the VPN.	Status		Connected to %name%, but traffic is leaving outside the VPN.
+The Sotoportego service has stopped	Main window		The Sotoportego service has stopped
 All traffic	Edit connection		All traffic
 %d min	Units		%d min
 Connect	Main window		Connect
@@ -230,8 +233,8 @@ Names (DNS)	Status		Names (DNS)
 Those of my network	Edit connection		Those of my network
 (no connections)	Deskbar		(no connections)
 Disconnected	Statistics		Disconnected
-Protocol:	Servers		Protocol:
 Connected to %name%. Names are still looked up outside the VPN.	Status		Connected to %name%. Names are still looked up outside the VPN.
+Protocol:	Servers		Protocol:
 Signing in	Statistics		Signing in
 Public server from the map	Main window		Public server from the map
 User name:	Edit connection		User name:
@@ -281,6 +284,7 @@ Sign in to %name%	Sign in		Sign in to %name%
 Map images on or off	Main window		Map images on or off
 IP in the tunnel	Main window		IP in the tunnel
 relay	Tailscale	path to a peer	relay
+Start again	Main window		Start again
 You are here	Servers		You are here
 Connecting	Main window		Connecting
 next attempt in %name% s	Status		next attempt in %name% s
@@ -288,5 +292,6 @@ next attempt in %name% s	Status		next attempt in %name% s
 The connection needs a name.	Edit connection		The connection needs a name.
 Edit…	Main window		Edit…
 %name% was not made by Sotoportego, so it stays.	Main window		%name% was not made by Sotoportego, so it stays.
+Not known	Status		Not known
 Who runs the network sees the names you look up	Edit connection		Who runs the network sees the names you look up
 Some networks only	Status		Some networks only

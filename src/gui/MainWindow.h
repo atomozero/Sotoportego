@@ -58,6 +58,9 @@ private:
 			void				_BuildLayout();
 			BView*				_BuildConnectionsTab();
 			void				_EnsureSubscribed();
+			void				_HandleServiceLost();
+			void				_ForgetIfMoved(const BString& name,
+									const VPNProfile& next);
 
 	// What the window shows, from fStatus, fStats and the selection.
 			void				_HandleStatus(BMessage* message);

@@ -105,7 +105,7 @@ public:
 	// "You are here" marker. Wired to the daemon's home geo-lookup: the
 	// daemon resolves where our underlying carrier puts us and pushes the
 	// values into kFieldHomeLat/kFieldHomeLon in every status broadcast,
-	// VPNMapWindow plumbs them into here.
+	// ServersView passes them into here.
 			void				SetSelfPosition(float lat, float lon,
 									const char* label);
 			void				ClearSelf();

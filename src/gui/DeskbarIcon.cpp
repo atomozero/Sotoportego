@@ -137,7 +137,17 @@ DeskbarIcon::AttachedToWindow()
 		? Parent()->ViewColor()
 		: ui_color(B_PANEL_BACKGROUND_COLOR));
 
+	be_roster->StartWatching(BMessenger(this),
+		B_REQUEST_LAUNCHED | B_REQUEST_QUIT);
 	_EnsureDaemon();
+}
+
+
+void
+DeskbarIcon::DetachedFromWindow()
+{
+	be_roster->StopWatching(BMessenger(this));
+	BView::DetachedFromWindow();
 }
 
 
@@ -145,6 +155,20 @@ void
 DeskbarIcon::MessageReceived(BMessage* message)
 {
 	switch (message->what) {
+		case B_SOME_APP_LAUNCHED:
+		case B_SOME_APP_QUIT:
+			if (BString(kServerSignature).ICompare(
+					message->GetString("be:signature", "")) != 0) {
+				break;
+			}
+			if (message->what == B_SOME_APP_LAUNCHED)
+				_EnsureDaemon();
+			else {
+				fStatus.SetServiceLost();
+				_ShowStatus();
+			}
+			break;
+
 		case kMsgStatusUpdate:
 		case kMsgProtectionUpdate:
 			_HandleStatusUpdate(message);
@@ -282,6 +306,13 @@ void
 DeskbarIcon::_HandleStatusUpdate(BMessage* message)
 {
 	fStatus.Update(*message);
+	_ShowStatus();
+}
+
+
+void
+DeskbarIcon::_ShowStatus()
+{
 	BString tip = fStatus.Label();
 	tip << "\n" << fStatus.Sentence();
 	SetToolTip(tip);
@@ -354,6 +385,8 @@ DeskbarIcon::_ShowMenu(BPoint where)
 void
 DeskbarIcon::_OnMenuConnect(const BString& profileName)
 {
+	if (!fServer.IsValid())
+		_EnsureDaemon();
 	if (!fServer.IsValid() || profileName.Length() == 0)
 		return;
 

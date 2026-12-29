@@ -31,6 +31,8 @@ struct SessionStatus {
 
 	// Takes over a kMsgStatusUpdate or a kMsgProtectionUpdate.
 			void				Update(const BMessage& message);
+	// The daemon is gone: nothing of what it said holds any more.
+			void				SetServiceLost();
 
 			bool				IsIdle() const;
 	// A session is up, or was and is wanted back.
@@ -47,6 +49,7 @@ struct SessionStatus {
 			Tone				GetCheck(Check check, BString& title,
 									BString& text) const;
 
+			bool				serviceLost;
 			VPNState			state;
 			Protection			protection;
 			BString				detail;
