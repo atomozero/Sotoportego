@@ -18,6 +18,10 @@ backends plug into one seam:
   <img src="img/screenshot01.png" alt="The Connections tab" width="720" /><br/>
   <em>The banner tells whether the traffic really goes through the VPN.</em>
 </p>
+<p align="center">
+  <img src="img/screenshot02.png" alt="The Servers tab" width="355" />
+  <img src="img/screenshot03.png" alt="The Statistics tab" width="355" />
+</p>
 
 If Sotoportego saves you time, consider supporting development:
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-atomozero-yellow?logo=buymeacoffee)](https://buymeacoffee.com/atomozero)

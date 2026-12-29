@@ -1681,7 +1681,12 @@ MainWindow::_ApplyEdit(const BMessage* message)
 	_SaveSettings();
 	_SaveProfile(profile, oldName);
 
-	if (!fStatus.IsIdle() && fStatus.profile.fName == oldName) {
+	// The name and what to do after a drop count at once.
+	const VPNProfile& live = fStatus.profile;
+	if (!fStatus.IsIdle() && live.fName == oldName
+			&& (live.fRouting != profile.fRouting || live.fDns != profile.fDns
+				|| live.fServer != profile.fServer
+				|| live.fUsername != profile.fUsername)) {
 		show_alert(B_TRANSLATE("The changes are used from the next time you "
 			"connect."));
 	}

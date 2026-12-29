@@ -1341,6 +1341,11 @@ MapView::_DrawScaleBar()
 	float x = 20;
 	float y = bounds.Height() - 30;
 
+	// White alone can't be seen on the light images of OpenStreetMap.
+	SetDrawingMode(B_OP_ALPHA);
+	SetHighColor(0, 0, 0, 150);
+	FillRoundRect(BRect(x - 8, y - 22, x + barPixels + 8, y + 9), 4, 4);
+	SetDrawingMode(B_OP_OVER);
 	SetHighColor(255, 255, 255);
 	SetPenSize(2.0f);
 	StrokeLine(BPoint(x, y), BPoint(x + barPixels, y));
@@ -1362,6 +1367,10 @@ MapView::_DrawCompass()
 	float cy = 40;
 	float size = 20;
 
+	SetDrawingMode(B_OP_ALPHA);
+	SetHighColor(0, 0, 0, 150);
+	FillEllipse(BPoint(cx, cy - 4), size + 10, size + 12);
+	SetDrawingMode(B_OP_OVER);
 	SetHighColor(255, 255, 255);
 	SetPenSize(2.0f);
 
