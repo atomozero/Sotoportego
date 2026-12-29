@@ -38,6 +38,7 @@ public:
 
 			const TSNetmap&	Netmap() const { return fNetmap; }
 			TSPeerSet&		Peers() { return fPeers; }
+			const TSPeerSet&		Peers() const { return fPeers; }
 			MagicDns&		Dns() { return fDns; }
 			const BString&	SelfIPv4() const { return fSelfIP; }
 			int				PeerCount() const { return (int)fPeers.Count(); }

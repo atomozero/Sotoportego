@@ -11,6 +11,7 @@
 #include <Font.h>
 #include <IconUtils.h>
 
+#include "Widgets.h"
 #include "sotoportego_icon_data.h"
 
 
@@ -23,14 +24,6 @@ static const rgb_color kDotStroke		= { 255, 255, 255, 255 };
 
 // Logo tile (fallback fill if HVIF rendering ever fails).
 static const rgb_color kLogoFill		= { 90, 155, 213, 255 };
-
-// State accents, used for the small status dot overlaid on the logo tile.
-// Same family as Mose's allow/drop indicators, extended with an "in-progress"
-// amber for the connecting/authenticating/reconnecting transitions.
-static const rgb_color kAccentIdle		= { 160, 160, 160, 255 };
-static const rgb_color kAccentProgress	= { 224, 160, 48, 255 };
-static const rgb_color kAccentConnected	= { 90, 200, 120, 255 };
-static const rgb_color kAccentError		= { 220, 80, 80, 255 };
 
 static const float kHeaderHeight		= 64.0f;
 static const float kIconX				= 14.0f;
@@ -47,30 +40,13 @@ static const float kButtonMargin		= 14.0f;
 static const float kButtonMinWidth		= 104.0f;
 
 
-static rgb_color
-_AccentFor(VPNState state)
-{
-	switch (state) {
-		case VPN_STATE_CONNECTING:
-		case VPN_STATE_AUTHENTICATING:
-		case VPN_STATE_RECONNECTING:
-			return kAccentProgress;
-		case VPN_STATE_CONNECTED:
-			return kAccentConnected;
-		case VPN_STATE_ERROR:
-			return kAccentError;
-		case VPN_STATE_DISCONNECTED:
-		default:
-			return kAccentIdle;
-	}
-}
-
-
 HeaderView::HeaderView(const char* name)
 	:
 	BView(name, B_WILL_DRAW | B_FULL_UPDATE_ON_RESIZE),
-	fState(VPN_STATE_DISCONNECTED),
-	fSubtitle("Disconnected"),
+	fTone(TONE_NEUTRAL),
+	fLabel(),
+	fSentence(),
+	fNote(),
 	fActionButton(NULL),
 	fEasterTarget(),
 	fEasterWhat(0),
@@ -99,22 +75,18 @@ HeaderView::SetEasterEggTarget(const BMessenger& target, uint32 what)
 
 
 void
-HeaderView::SetState(VPNState state)
+HeaderView::SetStatus(Tone tone, const char* label, const char* sentence,
+	const char* note)
 {
-	if (state == fState)
+	if (fTone == tone && fLabel == label && fSentence == sentence
+			&& fNote == note) {
 		return;
-	fState = state;
-	Invalidate();
-}
-
-
-void
-HeaderView::SetSubtitle(const char* text)
-{
-	BString next(text != NULL ? text : "");
-	if (next == fSubtitle)
-		return;
-	fSubtitle = next;
+	}
+	fTone = tone;
+	fLabel = label;
+	fSentence = sentence;
+	fNote = note;
+	SetToolTip(sentence);
 	Invalidate();
 }
 
@@ -203,9 +175,27 @@ HeaderView::Draw(BRect /*updateRect*/)
 	_DrawLogoTile(iconRect);
 	_DrawStatusDot(iconRect);
 
-	// Title and subtitle. SetLowColor matches kHeaderBg so antialiased glyphs
-	// blend cleanly against the slate.
 	SetDrawingMode(B_OP_OVER);
+
+	// The state in a word, and under it the address or the attempt.
+	float right = (fActionButton != NULL ? fActionButton->Frame().left
+		: bounds.right) - kButtonMargin;
+	BFont labelFont(be_bold_font);
+	labelFont.SetSize(12.0f);
+	float labelWidth = ceilf(labelFont.StringWidth(fLabel)) + 20;
+	BRect pill(right - labelWidth, 12, right, 31);
+	SetHighColor(tone_color(fTone));
+	FillRoundRect(pill, 9, 9);
+	SetFont(&labelFont);
+	SetHighColor(255, 255, 255);
+	DrawString(fLabel, BPoint(pill.left + 10, 26));
+
+	BFont smallFont(be_plain_font);
+	smallFont.SetSize(11.0f);
+	SetFont(&smallFont);
+	SetHighColor(kHeaderSubtitle);
+	float noteWidth = ceilf(smallFont.StringWidth(fNote));
+	DrawString(fNote, BPoint(right - noteWidth, kSubtitleBaselineY));
 
 	BFont titleFont(be_bold_font);
 	titleFont.SetSize(18.0f);
@@ -213,11 +203,11 @@ HeaderView::Draw(BRect /*updateRect*/)
 	SetHighColor(kHeaderTitle);
 	DrawString("Sotoportego", BPoint(kTextX, kTitleBaselineY));
 
-	BFont subFont(be_plain_font);
-	subFont.SetSize(11.0f);
-	SetFont(&subFont);
+	SetFont(&smallFont);
 	SetHighColor(kHeaderSubtitle);
-	DrawString(fSubtitle.String(), BPoint(kTextX, kSubtitleBaselineY));
+	BString text(fSentence);
+	fit_text(smallFont, text, right - noteWidth - 16 - kTextX);
+	DrawString(text, BPoint(kTextX, kSubtitleBaselineY));
 }
 
 
@@ -316,7 +306,7 @@ HeaderView::_DrawStatusDot(BRect iconRect)
 	dot.OffsetTo(iconRect.right - dotSize + 4, iconRect.bottom - dotSize + 4);
 
 	SetDrawingMode(B_OP_ALPHA);
-	SetHighColor(_AccentFor(fState));
+	SetHighColor(tone_color(fTone));
 	FillEllipse(dot);
 	SetHighColor(kDotStroke);
 	StrokeEllipse(dot);

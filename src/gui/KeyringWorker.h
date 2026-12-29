@@ -44,10 +44,15 @@ public:
 	static	void				Save(const BMessenger& worker,
 									const char* profile, SecretKind kind,
 									const char* user, const char* secret);
+	// Moves what is saved for a profile to its new name.
+	static	void				Rename(const BMessenger& worker,
+									const char* oldName, const char* newName);
 	static	void				Forget(const BMessenger& worker,
 									const char* profile, SecretKind kind);
 
 private:
+			void				_Rename(const char* oldName,
+									const char* newName);
 	static	BString				_KeyId(const char* profile, int32 kind);
 };
 

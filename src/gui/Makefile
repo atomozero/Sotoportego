@@ -30,16 +30,23 @@ SRCS = \
 	PeersWindow.cpp \
 	TopologyView.cpp \
 	TopologyWindow.cpp \
-	MetricPill.cpp \
 	VaporettoWindow.cpp \
 	DeskbarIcon.cpp \
 	MapView.cpp \
-	VPNMapWindow.cpp \
+	ServersView.cpp \
+	SessionStatus.cpp \
+	StatisticsView.cpp \
+	ProfileWindow.cpp \
+	Theme.cpp \
+	Widgets.cpp \
 	TileCache.cpp \
 	CoastlineData.cpp \
 	../common/OpenVPNConfigParser.cpp \
+	../common/OpenVPNOptions.cpp \
+	../common/Protection.cpp \
 	../common/RouteTable.cpp \
 	../common/WireGuardConfigParser.cpp \
+	../common/WireGuardRoutes.cpp \
 	../common/VPNProfile.cpp \
 	../common/VPNState.cpp \
 	../common/VPNStats.cpp
@@ -54,7 +61,7 @@ RSRCS =
 # (used by the .ovpn import flow). $(STDCPPLIBS) pulls in libstdc++/libsupc++
 # — the makefile-engine links with `cc`, which does not add the C++ runtime
 # itself.
-LIBS = be network tracker translation columnlistview $(STDCPPLIBS)
+LIBS = be localestub network tracker translation columnlistview $(STDCPPLIBS)
 
 # Additional paths to directories following the standard libXXX.so layout.
 LIBPATHS =
@@ -70,7 +77,7 @@ LOCAL_INCLUDE_PATHS = ../common
 OPTIMIZE := some
 
 # Locales.
-LOCALES =
+LOCALES = en it
 
 # Preprocessor symbols to define.
 DEFINES =

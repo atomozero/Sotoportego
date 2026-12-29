@@ -4,6 +4,9 @@
  */
 #include "PeersWindow.h"
 
+#include <string.h>
+
+#include <Catalog.h>
 #include <Button.h>
 #include <ColumnListView.h>
 #include <ColumnTypes.h>
@@ -12,6 +15,10 @@
 #include <String.h>
 
 #include "VPNProtocol.h"
+
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "Tailscale"
 
 
 // Column indices. The node key rides an invisible column so a selected row
@@ -30,9 +37,22 @@ static const uint32 kMsgUseExit		= 'gPuE';
 static const uint32 kMsgStopExit	= 'gPsE';
 
 
+static const char*
+path_name(const char* path)
+{
+	if (path == NULL || *path == '\0')
+		return "\xe2\x80\x94";
+	if (strcmp(path, "direct") == 0)
+		return B_TRANSLATE_COMMENT("direct", "path to a peer");
+	if (strcmp(path, "relay") == 0)
+		return B_TRANSLATE_COMMENT("relay", "path to a peer");
+	return path;
+}
+
+
 PeersWindow::PeersWindow(BWindow* parent)
 	:
-	BWindow(BRect(0, 0, 520, 320), "Tailscale peers", B_TITLED_WINDOW,
+	BWindow(BRect(0, 0, 520, 320), B_TRANSLATE("Tailscale peers"), B_TITLED_WINDOW,
 		B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE),
 	fList(NULL),
 	fUseExit(NULL),
@@ -40,15 +60,15 @@ PeersWindow::PeersWindow(BWindow* parent)
 	fParent(parent)
 {
 	fList = new BColumnListView("peerList", B_NAVIGABLE, B_FANCY_BORDER);
-	fList->AddColumn(new BStringColumn("Machine", 150, 60, 400,
+	fList->AddColumn(new BStringColumn(B_TRANSLATE("Machine"), 150, 60, 400,
 		B_TRUNCATE_MIDDLE), kColName);
-	fList->AddColumn(new BStringColumn("Tailnet IP", 120, 80, 200,
+	fList->AddColumn(new BStringColumn(B_TRANSLATE("Tailscale IP"), 120, 80, 200,
 		B_TRUNCATE_END), kColIP);
-	fList->AddColumn(new BStringColumn("Path", 60, 50, 120,
+	fList->AddColumn(new BStringColumn(B_TRANSLATE("Path"), 60, 50, 120,
 		B_TRUNCATE_END), kColPath);
-	fList->AddColumn(new BStringColumn("Status", 60, 50, 120,
+	fList->AddColumn(new BStringColumn(B_TRANSLATE("State"), 60, 50, 120,
 		B_TRUNCATE_END), kColStatus);
-	fList->AddColumn(new BStringColumn("Exit node", 90, 60, 160,
+	fList->AddColumn(new BStringColumn(B_TRANSLATE("Exit node"), 90, 60, 160,
 		B_TRUNCATE_END), kColExit);
 	// Hidden carrier for the node key of the selected row.
 	BStringColumn* keyCol = new BStringColumn("nodekey", 0, 0, 0,
@@ -56,9 +76,9 @@ PeersWindow::PeersWindow(BWindow* parent)
 	keyCol->SetVisible(false);
 	fList->AddColumn(keyCol, kColNodeKey);
 
-	fUseExit = new BButton("useExit", "Use as exit node",
+	fUseExit = new BButton("useExit", B_TRANSLATE("Use as exit node"),
 		new BMessage(kMsgUseExit));
-	fStopExit = new BButton("stopExit", "Stop exit node",
+	fStopExit = new BButton("stopExit", B_TRANSLATE("Stop using the exit node"),
 		new BMessage(kMsgStopExit));
 
 	BLayoutBuilder::Group<>(this, B_VERTICAL, 0)
@@ -131,6 +151,13 @@ PeersWindow::_RequestExitNode(bool use)
 void
 PeersWindow::_Rebuild(const BMessage* data)
 {
+	// The list comes again every second; keep what is selected.
+	BString selected;
+	BRow* old = fList->CurrentSelection(NULL);
+	if (old != NULL) {
+		selected = static_cast<BStringField*>(old->GetField(kColNodeKey))
+			->String();
+	}
 	fList->Clear();
 
 	BMessage peer;
@@ -152,22 +179,24 @@ PeersWindow::_Rebuild(const BMessage* data)
 
 		const char* exitLabel = "\xe2\x80\x94";		// em dash: not an exit node
 		if (exitOn)
-			exitLabel = "\xe2\x97\x8f active";		// black circle
+			exitLabel = B_TRANSLATE_COMMENT("in use", "exit node");
 		else if (exitCap)
-			exitLabel = "available";
+			exitLabel = B_TRANSLATE_COMMENT("available", "exit node");
 
 		BRow* row = new BRow();
-		row->SetField(new BStringField(name != NULL ? name : "(unknown)"),
+		row->SetField(new BStringField(name != NULL ? name : B_TRANSLATE("(unknown)")),
 			kColName);
 		row->SetField(new BStringField(ip != NULL && *ip != '\0'
 			? ip : "\xe2\x80\x94"), kColIP);
-		row->SetField(new BStringField(path != NULL ? path : "\xe2\x80\x94"),
+		row->SetField(new BStringField(path_name(path)),
 			kColPath);
-		row->SetField(new BStringField(online ? "online" : "offline"),
+		row->SetField(new BStringField(online ? B_TRANSLATE("online") : B_TRANSLATE("offline")),
 			kColStatus);
 		row->SetField(new BStringField(exitLabel), kColExit);
 		row->SetField(new BStringField(nodeKey != NULL ? nodeKey : ""),
 			kColNodeKey);
 		fList->AddRow(row);
+		if (nodeKey != NULL && selected.Length() > 0 && selected == nodeKey)
+			fList->AddToSelection(row);
 	}
 }

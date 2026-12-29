@@ -4,6 +4,8 @@
  */
 #include "DeskbarIcon.h"
 
+#include <Catalog.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -28,6 +30,10 @@
 #include "lock_closed_icon_data.h"
 
 
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "Deskbar"
+
+
 const char* const kDeskbarItemName = "Sotoportego";
 
 
@@ -50,7 +56,7 @@ DeskbarIcon::DeskbarIcon(BRect frame)
 		B_FOLLOW_LEFT | B_FOLLOW_TOP,
 		B_WILL_DRAW | B_TRANSPARENT_BACKGROUND),
 	fServer(),
-	fState(VPN_STATE_DISCONNECTED),
+	fStatus(),
 	fBaseBitmap(NULL),
 	fLockOpenBitmap(NULL),
 	fLockClosedBitmap(NULL),
@@ -64,7 +70,7 @@ DeskbarIcon::DeskbarIcon(BMessage* archive)
 	:
 	BView(archive),
 	fServer(),
-	fState(VPN_STATE_DISCONNECTED),
+	fStatus(),
 	fBaseBitmap(NULL),
 	fLockOpenBitmap(NULL),
 	fLockClosedBitmap(NULL),
@@ -132,6 +138,7 @@ DeskbarIcon::MessageReceived(BMessage* message)
 {
 	switch (message->what) {
 		case kMsgStatusUpdate:
+		case kMsgProtectionUpdate:
 			_HandleStatusUpdate(message);
 			break;
 
@@ -210,13 +217,25 @@ DeskbarIcon::Draw(BRect /*updateRect*/)
 	SetBlendingMode(B_PIXEL_ALPHA, B_ALPHA_OVERLAY);
 	DrawBitmap(fBaseBitmap, bounds.LeftTop());
 
-	BBitmap* overlay = (fState == VPN_STATE_CONNECTED)
+	// The lock is closed only when everything goes through the VPN.
+	BBitmap* overlay = fStatus.protection.level == PROTECTION_FULL
 		? fLockClosedBitmap : fLockOpenBitmap;
 	if (overlay != NULL) {
 		BRect ob = overlay->Bounds();
 		float ox = bounds.right - ob.Width();
 		float oy = bounds.bottom - ob.Height();
 		DrawBitmap(overlay, BPoint(ox, oy));
+	}
+
+	// The colour of the window's banner.
+	if (fStatus.StatusTone() != TONE_NEUTRAL) {
+		float diameter = ceilf(size * 0.42f);
+		BRect dot(bounds.right - diameter, bounds.top, bounds.right,
+			bounds.top + diameter);
+		SetHighColor(tone_color(fStatus.StatusTone()));
+		FillEllipse(dot);
+		SetHighColor(255, 255, 255);
+		StrokeEllipse(dot);
 	}
 	SetDrawingMode(B_OP_COPY);
 }
@@ -254,11 +273,10 @@ DeskbarIcon::_EnsureDaemon()
 void
 DeskbarIcon::_HandleStatusUpdate(BMessage* message)
 {
-	int32 state = VPN_STATE_DISCONNECTED;
-	message->FindInt32(kFieldState, &state);
-	if ((VPNState)state == fState)
-		return;
-	fState = (VPNState)state;
+	fStatus.Update(*message);
+	BString tip = fStatus.Label();
+	tip << "\n" << fStatus.Sentence();
+	SetToolTip(tip);
 	Invalidate();
 }
 
@@ -286,12 +304,11 @@ DeskbarIcon::_ShowMenu(BPoint where)
 
 	// Profile list (or a disabled placeholder when nothing's imported).
 	if (fProfiles.empty()) {
-		BMenuItem* empty = new BMenuItem("(no profiles imported)", NULL);
+		BMenuItem* empty = new BMenuItem(B_TRANSLATE("(no connections)"), NULL);
 		empty->SetEnabled(false);
 		menu->AddItem(empty);
 	} else {
-		bool busy = fState != VPN_STATE_DISCONNECTED
-			&& fState != VPN_STATE_ERROR;
+		bool busy = !fStatus.IsIdle();
 		for (size_t i = 0; i < fProfiles.size(); i++) {
 			BMessage* msg = new BMessage(kMsgMenuConnect);
 			msg->AddString(kFieldMenuProfile, fProfiles[i].fName);
@@ -306,18 +323,15 @@ DeskbarIcon::_ShowMenu(BPoint where)
 
 	menu->AddSeparatorItem();
 
-	BMenuItem* disconnect = new BMenuItem("Disconnect",
+	BMenuItem* disconnect = new BMenuItem(B_TRANSLATE("Disconnect"),
 		new BMessage(kMsgMenuDisconnect));
-	disconnect->SetEnabled(fState == VPN_STATE_CONNECTING
-		|| fState == VPN_STATE_AUTHENTICATING
-		|| fState == VPN_STATE_CONNECTED
-		|| fState == VPN_STATE_RECONNECTING);
+	disconnect->SetEnabled(!fStatus.IsIdle() || fStatus.HasSession());
 	menu->AddItem(disconnect);
 
-	menu->AddItem(new BMenuItem("Open Sotoportego" B_UTF8_ELLIPSIS,
+	menu->AddItem(new BMenuItem(B_TRANSLATE("Open Sotoportego" B_UTF8_ELLIPSIS),
 		new BMessage(kMsgMenuOpenGUI)));
 	menu->AddSeparatorItem();
-	menu->AddItem(new BMenuItem("Remove from Deskbar",
+	menu->AddItem(new BMenuItem(B_TRANSLATE("Remove from the Deskbar"),
 		new BMessage(kMsgMenuRemove)));
 
 	// All items send their messages back to us; the menu is short-lived.

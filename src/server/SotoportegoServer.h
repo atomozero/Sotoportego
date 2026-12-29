@@ -112,6 +112,7 @@ private:
 	// answer is another one than before.
 			bool				_UpdateProtection();
 			void				_AddProtection(BMessage* message) const;
+			void				_AddSession(BMessage* message);
 	// Once a second while there is something to watch over.
 			void				_HandleProtectionTick();
 
@@ -198,6 +199,7 @@ private:
 			bool					fExpected;
 			bigtime_t				fProtectionLooked;
 			BMessageRunner*			fProtectionTimer;
+			time_t					fConnectedSince;
 			int32					fRoutesRemoved;
 	// The last things that happened, each with the fields of kMsgEvents.
 			struct Event {

@@ -12,17 +12,23 @@
 
 #include <vector>
 
+#include "SessionStatus.h"
 #include "VPNProfile.h"
-#include "VPNState.h"
+#include "VPNStats.h"
 
 class BButton;
+class BColumnListView;
 class BFilePanel;
-class BListView;
 class BMenuItem;
-class BPath;
 class BMessageRunner;
+class BPath;
+class BPopUpMenu;
 class BStringView;
+class BTabView;
+class CheckView;
 class HeaderView;
+class ServersView;
+class StatisticsView;
 
 
 // Automation hooks: posting these to the main window runs the same connect /
@@ -32,15 +38,13 @@ static const uint32 kMsgAutomationConnect		= 'auCo';
 static const uint32 kMsgAutomationDisconnect	= 'auDi';
 
 
-// The main Sotoportego window. Like the CLI, it is purely a client of the
-// daemon: it subscribes over BMessage, reflects the broadcast state/stats, and
-// sends connect/disconnect requests. No VPN logic lives here.
+// The main window. Like the CLI it is a client of the daemon: it subscribes
+// over BMessage, shows what the daemon broadcasts and sends requests. No VPN
+// logic lives here.
 //
-// Visual layout, top to bottom:
-//   * BMenuBar
-//   * HeaderView (slate banner, brand tile + status dot + metadata)
-//   * BTabView ("Connection" / "Statistics")
-//   * status BStringView (compact bottom line)
+// From top to bottom: the menus, the banner that says whether the traffic is
+// protected (HeaderView), the tabs Connections, Servers and Statistics, and a
+// line of status.
 class MainWindow : public BWindow {
 public:
 								MainWindow();
@@ -48,71 +52,72 @@ public:
 
 	virtual	void				MessageReceived(BMessage* message);
 	virtual	void				MenusBeginning();
+	virtual	bool				QuitRequested();
 
 private:
 			void				_BuildLayout();
-			BView*				_BuildConnectionTab();
-			BView*				_BuildStatisticsTab();
+			BView*				_BuildConnectionsTab();
 			void				_EnsureSubscribed();
-			void				_SendConnect();
-			void				_SendDisconnect();
-			void				_UpdateForState(VPNState state,
-									const char* detail);
-		// Open a Tailscale interactive-login AuthURL found in the status detail,
-		// once per distinct URL (fLastAuthURL guards against reopening on every
-		// status tick).
-				void				_MaybeOpenAuthURL(const char* detail);
-			void				_ApplyStats(const BMessage* message);
-		// Cache the Tailscale peer list from a status broadcast and refresh
-		// the peers window if it is open.
-			void				_UpdatePeers(const BMessage* status);
-			void				_AppendEvent(const char* text);
-	// Rebuild the bottom status-bar line. Called from _UpdateForState
-	// and from the 1 Hz uptime tick.
-			void				_RefreshStatusBar();
-			void				_StartUptimeTimer();
-			void				_StopUptimeTimer();
 
-	// Profile management.
-			void				_ApplyProfileList(const BMessage* message);
-			void				_RefreshProfileList();
-			void				_RefreshDetails();
-			void				_OpenImportPanel();
-			void				_ImportFile(const entry_ref& ref);
-		// Create and save a Tailscale profile (VPN_BACKEND_TAILSCALE) from the
-		// name + control-server URL the Tailscale dialog collected.
-			void				_CreateTailscaleProfile(const char* name,
-									const char* controlURL,
-									const char* authKey);
-			void				_DeleteSelectedProfile();
-			const VPNProfile*	_SelectedProfile() const;
+	// What the window shows, from fStatus, fStats and the selection.
+			void				_HandleStatus(BMessage* message);
+			void				_ShowError();
+			void				_UpdateAll();
+			void				_UpdateHeader();
+			void				_UpdateRows();
+			void				_UpdateChecks();
+			void				_UpdateFigures();
+			void				_UpdateStatusBar();
+	// What a check would say if this profile were connected.
+			BString				_Preview(SessionStatus::Check check,
+									const VPNProfile& profile) const;
+	// Adds a line of our own to the events.
+			void				_Note(const char* text);
+			void				_CopyReport();
 
-	// Connect flow: prompt for credentials if the profile needs them, then
-	// dispatch Connect with whatever the user provided.
+	// Asking ip-api.com needs the user's consent, once.
+			void				_AskLookup();
+			void				_AllowLookup(bool allow);
+
+	// Connect flow: get the saved secret or ask for one if the profile needs
+	// it, then dispatch Connect.
 			void				_BeginConnectFlow();
 			void				_HandleKeyringResult(BMessage* message);
 			void				_SendConnectWith(const char* username,
 									const char* password,
 									const char* authKey = NULL);
+			void				_SendDisconnect();
+	// Opens a Tailscale sign-in page found in the status detail, once per
+	// distinct URL.
+			void				_MaybeOpenAuthURL(const char* detail);
+	// Caches the Tailscale peer list and passes it to its windows.
+			void				_UpdatePeers(const BMessage* status);
 
-	// "Forget saved password" affordance and its automatic counterpart:
-	// when an in-flight Connect with stored credentials lands in ERROR
-	// with "authentication failed", drop them so the next Connect
-	// prompts again instead of looping on the same bad secret.
+			void				_ApplyProfileList(const BMessage* message);
+			void				_RefreshProfileList();
+			void				_RefreshLaunchMenu();
+			void				_ShowAddMenu();
+			void				_OpenImportPanel();
+			void				_ImportFile(const entry_ref& ref);
+			void				_CreateTailscaleProfile(const char* name,
+									const char* controlURL,
+									const char* authKey);
+			bool				_MayReplace(const BString& name);
+			void				_SaveProfile(const VPNProfile& profile,
+									const char* oldName);
+			void				_EditProfile();
+			void				_ApplyEdit(const BMessage* message);
+			void				_DeleteSelectedProfile();
 			void				_ForgetSelectedPassword();
+			const VPNProfile*	_SelectedProfile() const;
 
-	// Deskbar replicant install/uninstall, wired to the Tools menu.
-	// Failures are reported via a BAlert so the user isn't left
-	// wondering whether the click did anything.
-			void				_InstallDeskbarIcon();
-			void				_RemoveDeskbarIcon();
+			void				_ToggleDeskbarIcon();
 
-	// Auto-connect on launch: one profile (by name) is connected as soon as
-	// the window has both the profile list and the daemon's status, unless a
-	// session is already live. Persisted in gui.settings.
-			void				_LoadSettings();
+	// Returns the saved frame, or an invalid one.
+			BRect				_LoadSettings();
 			void				_SaveSettings() const;
-			void				_ToggleAutoConnect();
+	// One connection (by name) is started as soon as the window has both the
+	// profile list and the daemon's status, unless a session is live already.
 			void				_MaybeAutoConnect();
 			void				_StopAutoConnect();
 	// "Start at login": a link to the app in ~/config/settings/boot/launch,
@@ -121,84 +126,59 @@ private:
 			bool				_LaunchesAtLogin() const;
 			void				_ToggleLaunchAtLogin();
 
-	static	BString				_FormatBytes(int64 bytes);
-
 			BMessenger			fServer;
-			VPNState			fState;
+			SessionStatus		fStatus;
+			VPNStats			fStats;
 
 			HeaderView*			fHeader;
-			BStringView*		fServerLabel;
-			BStringView*		fBackendLabel;
-			BStringView*		fProtocolLabel;
-			BStringView*		fTunnelIPValue;
-			BStringView*		fExternalIPValue;
-			BStringView*		fConnNotice;
-			BStringView*		fSinceValue;
-			BStringView*		fDownValue;
-			BStringView*		fUpValue;
-			BListView*			fProfileList;
-			BListView*			fEventLog;
-			BButton*			fAddButton;
+			BTabView*			fTabs;
+			StatisticsView*		fStatistics;
+			ServersView*		fServers;
+			BColumnListView*	fList;
+			BButton*			fEditButton;
 			BButton*			fRemoveButton;
 			BButton*			fActionButton;
-			BStringView*		fStatusBar;
-
-	// When the daemon reports CONNECTED we start ticking the status bar
-	// once a second so the user sees the session uptime grow ("Connected
-	// · 00:12:34"). fConnectedSince is the wall-clock epoch the daemon
-	// captured on CONNECTED; fUptimeTimer is a 1 Hz BMessageRunner that
-	// posts kMsgUptimeTick to us, alive only while the state is live.
-			time_t				fConnectedSince;
-			BMessageRunner*		fUptimeTimer;
+			BPopUpMenu*			fAtLaunchMenu;
+			CheckView*			fChecks[SessionStatus::CHECK_COUNT];
+			BStringView*		fFigures[4];
+			BStringView*		fStatusLeft;
+			BStringView*		fStatusRight;
+			BMenuItem*			fLaunchAtLoginItem;
+			BMenuItem*			fDeskbarItem;
+			BMenuItem*			fLookupItem;
+			BMessageRunner*		fTicker;
 
 			BFilePanel*			fImportPanel;
 			std::vector<VPNProfile>	fProfiles;
-			BString					fSelectedName;
-	// Apparent egress country, broadcast by the daemon after the
-	// geo-lookup completes. Empty before that lookup lands and cleared
-	// on every Disconnect.
-			BString					fCountry;
+			BString				fSelectedName;
+			bool				fFillingList;
 
-	// Name of the profile we last sent kMsgConnect with, plus whether
-	// we used a keystore-stored password for it. Together they tell
-	// the auth-failure path whether (and which) stored credentials to
-	// clear so we don't loop on a stale secret.
-			BString					fLastConnectProfile;
-			bool					fLastUsedStoredCredentials;
+	// The profile of our last connect, and whether it used a saved password:
+	// one that was refused is removed.
+			BString				fLastConnectProfile;
+			bool				fLastUsedStoredCredentials;
+			BString				fLastAuthURL;
 
-		// The last Tailscale AuthURL we opened, so the browser isn't relaunched
-		// on every AUTHENTICATING status update carrying the same URL.
-			BString					fLastAuthURL;
+			BMessenger			fPeersWindow;
+			BMessenger			fTopologyWindow;
+			BMessage			fLastPeers;
 
-		// The peers window (a messenger so we can tell whether it's still
-		// open) plus the latest peer snapshot pushed to it on every status
-		// update.
-			BMessenger				fPeersWindow;
-			BMessenger				fTopologyWindow;
-			BMessage				fLastPeers;
-
-		// The profile the daemon reports as actually connected (broadcast in
-		// the status), so the Server box describes the live session rather than
-		// the list selection. fHasConnectedProfile is false while idle.
-			VPNProfile				fConnectedProfile;
-			bool					fHasConnectedProfile;
-
-			BString					fAutoConnectProfile;
-			bool					fAutoConnectPending;
-			BMessageRunner*			fAutoConnectTimer;	// waits for a network
-			bool					fGotProfiles;
-			bool					fGotStatus;
-			BMenuItem*				fAutoConnectItem;
-			BMenuItem*				fLaunchAtLoginItem;
+			BString				fAutoConnectProfile;
+			bool				fAutoConnectPending;
+			BMessageRunner*		fAutoConnectTimer;	// waits for a network
+			bool				fGotProfiles;
+			bool				fGotStatus;
+			bool				fAskedLookup;
 
 	// All keystore access goes through a KeyringWorker looper, because
 	// Haiku's keyring-access prompt can keep a BKeyStore call waiting for
 	// as long as the user takes to answer it. fKeyringPending is set while
 	// a connect waits for the saved secret of fKeyringProfile.
-			BMessenger				fKeyring;
-			bool					fKeyringPending;
-			BString					fKeyringProfile;
-			BMessageRunner*			fKeyringSlowRunner;
+			BMessenger			fKeyring;
+			bool				fKeyringPending;
+			bool				fKeyringShown;		// the header says so
+			BString				fKeyringProfile;
+			BMessageRunner*		fKeyringSlowRunner;
 };
 
 

@@ -114,7 +114,7 @@ TileCache::MessageReceived(BMessage* msg)
 
 					// Ensure directory exists
 					BString dir;
-					dir.SetToFormat("%s/%d/%d", fCacheDir.String(), z, tx);
+					dir.SetToFormat("%s/%d/%d", fCacheDir.String(), (int)z, (int)tx);
 					create_directory(dir.String(), 0755);
 
 					BString url;

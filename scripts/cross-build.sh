@@ -78,9 +78,13 @@ riscv64)
 esac
 
 for f in "$TOOLS/rc/rc" "$TOOLS/xres" "$TOOLS/resattr/resattr" \
-		"$TOOLS/package/package" "$CLV"; do
+		"$TOOLS/package/package" "$TOOLS/locale/linkcatkeys" "$CLV"; do
 	[ -e "$f" ] || { echo "error: missing $f" >&2; exit 1; }
 done
+
+# The catalogs need liblocalestub, which sits next to libcolumnlistview.
+LOCALESTUB=${LOCALESTUB:-$(dirname "$CLV")/liblocalestub.a}
+[ -e "$LOCALESTUB" ] || { echo "error: missing $LOCALESTUB" >&2; exit 1; }
 
 cd "$ROOT"
 VERSION=$(awk '/^version/ {print $2}' packaging/sotoportego.PackageInfo)
@@ -123,9 +127,10 @@ echo "== $ARCH: linking"
 APPLD="-Xlinker -soname=_APP_"
 $CXX -o "$OBJ/sotoportego_server" "$OBJ"/server/*.o $APPLD $EXTRA_LIB \
 	-lbe -lnetwork -lcrypto -lssl
-$CXX -o "$OBJ/sotoportego_cli" "$OBJ"/cli/*.o $APPLD -lbe
+$CXX -o "$OBJ/sotoportego_cli" "$OBJ"/cli/*.o $APPLD \
+	-lbe -lnetwork
 $CXX -o "$OBJ/Sotoportego" "$OBJ"/gui/*.o "$CLV" $APPLD \
-	-lbe -ltracker -ltranslation
+	-lbe -lnetwork -ltracker -ltranslation $LOCALESTUB
 
 echo "== $ARCH: resources"
 # rdef -> rsrc (rc resolves the icon import relative to the rdef), then
@@ -161,6 +166,27 @@ for b in Sotoportego sotoportego_server sotoportego_cli; do
 	esac
 	"$TOOLS/resattr/resattr" -o "$STAGE/apps/Sotoportego/$b" "$OBJ/$r.rsrc"
 done
+
+# The translations. English is in the program itself.
+CATALOGS=data/locale/catalogs/x-vnd.VePro-Sotoportego
+mkdir -p "$STAGE/$CATALOGS"
+KEYS=src/gui/locales
+for keys in "$KEYS"/*.catkeys; do
+	lang=$(basename "$keys" .catkeys)
+	[ "$lang" = en ] && continue
+	if ! cmp -s <(tail -n +2 "$KEYS/en.catkeys" | cut -f 1-3 | sort) \
+			<(tail -n +2 "$keys" | cut -f 1-3 | sort); then
+		echo "error: $keys and en.catkeys have different texts" >&2
+		exit 1
+	fi
+	"$TOOLS/locale/linkcatkeys" -l "$lang" -s x-vnd.VePro-Sotoportego \
+		-o "$STAGE/$CATALOGS/$lang.catalog" "$keys"
+done
+chmod -R u=rwX,go=rX "$STAGE/data"
+
+mkdir -p "$STAGE/bin"
+chmod 755 "$STAGE/bin"
+ln -s ../apps/Sotoportego/sotoportego_cli "$STAGE/bin/sotoportego_cli"
 
 # Deskbar's Applications menu lists the links packages put in
 # data/deskbar/menu/Applications; without one the app is installed but

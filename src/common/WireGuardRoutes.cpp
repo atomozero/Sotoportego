@@ -10,7 +10,7 @@
 static void
 add_route(std::vector<AllowedRoute>& routes, const BString& net, int prefix)
 {
-	uint32 m = (prefix == 0) ? 0 : (0xFFFFFFFFu << (32 - prefix));
+	unsigned int m = (prefix == 0) ? 0 : (0xFFFFFFFFu << (32 - prefix));
 	AllowedRoute c;
 	c.net = net;
 	c.mask.SetToFormat("%u.%u.%u.%u", (m >> 24) & 0xFF, (m >> 16) & 0xFF,

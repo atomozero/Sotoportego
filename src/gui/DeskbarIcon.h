@@ -13,7 +13,7 @@
 #include <vector>
 
 #include "VPNProfile.h"
-#include "VPNState.h"
+#include "SessionStatus.h"
 
 class BBitmap;
 class BPopUpMenu;
@@ -28,7 +28,7 @@ extern const char* const kDeskbarItemName;
 // Sotoportego Deskbar replicant.
 //
 // Renders the "world" (mondo) brand glyph with a small open/closed padlock
-// overlaid in the bottom-right to signal connection state. A left click
+// overlaid in the bottom-right and a dot in the colour of the state. A left click
 // pops a menu with the daemon's current profile list (selecting one fires
 // kMsgConnect for that profile) plus Disconnect, "Open Sotoportego..." and
 // "Remove from Deskbar" entries. A right click jumps straight to the menu
@@ -80,7 +80,7 @@ private:
 			void				_ReleaseBitmaps();
 
 			BMessenger			fServer;
-			VPNState			fState;
+			SessionStatus		fStatus;
 
 	// Cached bitmaps, rebuilt on size change. The replicant's bounds are
 	// effectively fixed by Deskbar (15px tall by default, can be set

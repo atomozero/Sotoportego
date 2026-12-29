@@ -180,18 +180,9 @@ MapView::Draw(BRect /*updateRect*/)
 	_DrawScaleBar();
 	_DrawCompass();
 
-	// 9. Tile cache stats + zoom level (bottom-right, small)
-	{
-		int zLevel = _LevelForZoom(fZoom);
-		char info[64];
-		if (fShowTiles && fTileCache != NULL) {
-			float mb = (float)fTileCache->DiskCacheSize() / (1024 * 1024);
-			int32 count = fTileCache->DiskTileCount();
-			snprintf(info, sizeof(info), "Z%d  %ld tiles  %.1f/50 MB",
-				zLevel, (long)count, mb);
-		} else {
-			snprintf(info, sizeof(info), "Z%d", zLevel);
-		}
+	// 9. Whose images these are: OpenStreetMap asks for it.
+	if (fShowTiles) {
+		const char* info = "\xc2\xa9 OpenStreetMap contributors";
 
 		BFont small;
 		GetFont(&small);

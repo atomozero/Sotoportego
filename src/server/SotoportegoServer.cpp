@@ -117,6 +117,7 @@ SotoportegoServer::SotoportegoServer()
 	fExpected(false),
 	fProtectionLooked(0),
 	fProtectionTimer(NULL),
+	fConnectedSince(0),
 	fRoutesRemoved(0),
 	fEvents(),
 	fCatalogueCache(),
@@ -565,12 +566,7 @@ SotoportegoServer::_FillStatus(BMessage* message)
 	message->AddString(kFieldBackend, fBackend->BackendName());
 	fBackend->Stats().Archive(message);
 
-	// While a session is live, tell clients which profile is actually
-	// connected (fReconnectProfile is the archived profile of the current
-	// connect), so they can show its details rather than the selected one.
-	bool live = state != VPN_STATE_DISCONNECTED && state != VPN_STATE_ERROR;
-	if (live && !fReconnectProfile.IsEmpty())
-		message->AddMessage(kFieldConnectedProfile, &fReconnectProfile);
+	_AddSession(message);
 
 	BString localIP = fBackend->LocalIP();
 	if (localIP.Length() > 0)
@@ -605,10 +601,29 @@ SotoportegoServer::_FillStatus(BMessage* message)
 }
 
 
+// While a session is live, tells the clients which profile it uses
+// (fReconnectProfile is the archived profile of the current connect) and since
+// when it is connected, which not every backend counts.
+void
+SotoportegoServer::_AddSession(BMessage* message)
+{
+	int32 state;
+	if (message->FindInt32(kFieldState, &state) == B_OK
+			&& state != VPN_STATE_DISCONNECTED && state != VPN_STATE_ERROR
+			&& !fReconnectProfile.IsEmpty()
+			&& !message->HasMessage(kFieldConnectedProfile)) {
+		message->AddMessage(kFieldConnectedProfile, &fReconnectProfile);
+	}
+	message->RemoveName(kFieldConnectedSince);
+	message->AddInt64(kFieldConnectedSince, fConnectedSince);
+}
+
+
 void
 SotoportegoServer::_EnrichForBroadcast(BMessage* message)
 {
 	_AddProtection(message);
+	_AddSession(message);
 
 	// Only adds fields that aren't already present, since the backend may
 	// have set some of them (e.g. localIP/remoteIP). The map-relevant ones
@@ -999,6 +1014,9 @@ SotoportegoServer::_HandleStatusForNotification(BMessage* message)
 	switch (newState) {
 		case VPN_STATE_CONNECTED:
 		{
+			if (previous != VPN_STATE_CONNECTED || fConnectedSince == 0)
+				fConnectedSince = time(NULL);
+
 			// A live tunnel resets the backoff budget so a later drop gets
 			// the full retry allowance again.
 			fReconnectAttempt = 0;
@@ -1379,6 +1397,15 @@ SotoportegoServer::_HandleProtectionTick()
 	// Without a session only the interface of a client looks at it.
 	if (!fExpected && fBackend->State() == VPN_STATE_DISCONNECTED)
 		return;
+
+	// The other backends send their counters by themselves.
+	if (fBackend == fTailscale && fBackend->State() == VPN_STATE_CONNECTED) {
+		BMessage stats(kMsgStatsUpdate);
+		fBackend->Stats().Archive(&stats);
+		_EnrichForBroadcast(&stats);
+		_Broadcast(&stats);
+	}
+
 	if (system_time() - fProtectionLooked < kProtectionInterval / 2
 			|| !_UpdateProtection()) {
 		return;

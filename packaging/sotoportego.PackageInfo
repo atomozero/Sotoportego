@@ -1,5 +1,5 @@
 name			sotoportego
-version			0.4.0-1
+version			0.5.0-1
 architecture	@ARCH@
 summary			"Native VPN client for Haiku"
 description		"Sotoportego is a native VPN client for Haiku. A background \
@@ -17,8 +17,8 @@ urls			"https://github.com/atomozero/Sotoportego"
 licenses		"MIT"
 
 provides {
-	sotoportego = 0.4.0
-	cmd:sotoportego_cli = 0.4.0
+	sotoportego = 0.5.0
+	cmd:sotoportego_cli = 0.5.0
 }
 
 requires {

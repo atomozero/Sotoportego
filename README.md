@@ -15,8 +15,8 @@ backends plug into one seam:
   routes, exit nodes and a live tailnet map.
 
 <p align="center">
-  <img src="img/screenshot01.png" alt="Connection tab" width="640" /><br/>
-  <em>Connection tab — profiles on the left, server details and Tunnel IP on the right.</em>
+  <img src="img/screenshot01.png" alt="The Connections tab" width="720" /><br/>
+  <em>The banner tells whether the traffic really goes through the VPN.</em>
 </p>
 
 If Sotoportego saves you time, consider supporting development:
@@ -30,6 +30,12 @@ If Sotoportego saves you time, consider supporting development:
   hidden from Deskbar) owns the VPN lifecycle; the GUI and CLI are user-facing
   clients that talk to it over `BMessage`. Native Haiku IPC all the way down
   (`BApplication` / `BLooper` / `BHandler`) — no sockets, no JSON.
+* **Says what is really protected** — once a second the daemon compares the
+  routing table and the DNS servers with what the connection wants. The banner,
+  the Deskbar icon and `sotoportego_cli status` then say *Protected* (all of
+  it), *Partly protected* (names are looked up outside), *Some networks only*,
+  *Not protected* (the connection dropped and traffic leaves) or *Traffic
+  stopped*.
 * **Pluggable backends** (`VPNBackend`) — OpenVPN, WireGuard and Tailscale plug
   into the same seam; the daemon picks one per profile.
 * **OpenVPN** — spawns `openvpn` with a management socket, parses its events on
@@ -40,19 +46,21 @@ If Sotoportego saves you time, consider supporting development:
 * **WireGuard** — a from-scratch in-process backend, validated end to end on
   Haiku against a real server. Import a `.conf` like an `.ovpn`.
 * **Tailscale** *(experimental)* — see [Tailscale](#tailscale-experimental) below.
-* **VPNGate map browser** — a pan/zoom world map plotting the public VPNGate
-  catalogue as clickable pins, with ping/score/sessions badges and a "you are
-  here" pin; Connect stages the server's `.ovpn` through the OpenVPN flow.
-* **Credentials with optional remember** — a modal prompt before Connect, with
-  a "Remember password" checkbox backed by the Haiku keystore (`BKeyStore`).
-  Unticked credentials never reach disk.
-* **Auto-reconnect with backoff**, **desktop notifications** (with the apparent
-  country once a through-tunnel geo-lookup returns), a **Deskbar replicant**,
-  and a built-in **event log**.
-* **Auto-connect** — *Connection ▸ Connect automatically on launch* connects
-  the selected profile whenever Sotoportego opens; *Start Sotoportego at
-  login* adds it to `~/config/settings/boot/launch`. Together they bring the
-  VPN up at every login.
+* **VPN Gate servers** — a pan/zoom world map of the public VPN Gate
+  catalogue, with a table of the servers next to it; *Save* adds one to your
+  connections.
+* **Connections you can edit** — name, user name, what goes through the VPN,
+  whose DNS servers to use, and whether to connect again after a drop.
+* **Credentials with optional remember** — asked before connecting; the
+  password is kept in the Haiku keystore (`BKeyStore`) only if you say so.
+* **Statistics** — speed, traffic, and a log of what happened, in plain words.
+  *Copy for a report* leaves out addresses, names and positions.
+* **Auto-reconnect with backoff**, **desktop notifications** and a **Deskbar
+  icon** in the colour of the state.
+* **Connect at launch** — chosen above the list of connections. With
+  *Connections ▸ Start Sotoportego at login* the VPN comes up at every login.
+* **English and Italian**. To add a language, translate
+  `src/gui/locales/en.catkeys`.
 * **CLI** — `sotoportego_cli` drives the daemon headlessly (see
   [CLI](#cli)).
 * **Keyboard shortcuts + scripting** — Command-key shortcuts for the common
@@ -93,16 +101,20 @@ the daemon automatically via `be_roster`.
 
 ### OpenVPN / ProtonVPN
 
-1. Click **+** to import one or more `.ovpn` files (ProtonVPN and most
-   providers let you download standard OpenVPN configs — no separate account
-   to wire in). The daemon keeps its own copy, so you can delete the originals.
-2. Select a profile; the **Server** box shows host / backend / protocol and,
-   after Connect, the **Tunnel IP**.
-3. **Connect**, enter the credentials (tick **Remember password** to skip the
+1. **Add… ▸ From a file** imports one or more `.ovpn` files, or drop them on
+   the window (ProtonVPN and most providers let you download standard OpenVPN
+   configs — no separate account to wire in). The daemon keeps its own copy, so
+   you can delete the originals.
+2. Select a connection; the lines below the list say what it will do.
+3. **Connect**, enter the credentials (tick **Remember the password** to skip the
    prompt next time — for ProtonVPN use the *OpenVPN/IKEv2* credentials from
    the dashboard, not your Proton login).
 4. **Disconnect** removes the routes and `tun/N` we created, leaving the
    routing table as it was found.
+
+A new connection sends through the VPN what its file and its server ask for:
+everything, or only some networks. **Edit…** can send everything instead, which
+is also what connections imported before version 0.5 do.
 
 ### WireGuard
 
@@ -132,7 +144,7 @@ What is not covered:
   and with a Tailscale exit node, your own DNS servers stay in use: if they are
   in the local network, they see the names you look up. Sotoportego doesn't
   pick a server for you; for OpenVPN and WireGuard it says so when it connects.
-* A route that comes back stays for a moment, usually less than half a second.
+* A route that comes back stays for a moment, up to a second.
 * There is no kill switch. While OpenVPN reconnects by itself the default
   routes stay out of the table, but when a connection ends and Sotoportego
   starts a new one, traffic leaves the normal way in between.
@@ -145,14 +157,14 @@ directly (or via a relay). Sotoportego implements the client from scratch.
 1. **Create an account** (if needed): *Tailscale → Create a Tailscale
    account…* — Tailscale signs you in with an identity provider, not
    email/password.
-2. **Add the network**: *Tailscale → Add Tailscale network…*, name it, leave
+2. **Add the network**: *Tailscale → Add a Tailscale network…*, name it, leave
    the control server as `controlplane.tailscale.com` (or a self-hosted
    Headscale), and leave **Auth key** blank for browser sign-in.
 3. **Connect**: a browser opens to authorize the machine (skipped if already
-   authorized or you pasted a pre-auth key). The header shows *Connected* with
-   the node's `100.x` address.
-4. **See the tailnet**: *Tailscale → Show peers…* for the list, or *Tailscale →
-   Tailnet map* for a live graph — this device at the centre, peers on a ring,
+   authorized or you pasted a pre-auth key). The node's `100.x`
+   address is below the list.
+4. **See the tailnet**: *Tailscale → Peers and exit node…* for the list, or *Tailscale →
+   Map of the network…* for a live graph — this device at the centre, peers on a ring,
    edges coloured by path (direct/relay) with traffic animated along them.
    Click a peer for its details, and route through an exit-capable peer with
    the panel's **Use as exit node** button.
@@ -165,13 +177,23 @@ hardened. A pre-auth key (for headless machines) is stored in the Haiku
 keystore, never in the profile. See `design/tailscale/`; the offline test suite
 is `make -C src/backend/tailscale/tests check`.
 
-### VPNGate map
+### Public servers
 
-**Tools → Browse servers on map** opens a world map of the public VPNGate
-catalogue: yellow pins geocoded to their country, a blue "you are here" dot,
-and a connection arc during a session. The side panel shows host / country /
-log policy and colour-coded ping / score / sessions badges. Click a pin (or a
-cluster) and Connect.
+The **Servers** tab shows the public VPN Gate catalogue on a world map. Choose a
+country, or click a pin, and pick a server in the table: **Connect to this one**
+adds it to your connections and connects, **Save** only adds it.
+
+These servers are run by volunteers, who can see the traffic that isn't
+encrypted and usually keep logs for two weeks.
+
+### Who gets to know what
+
+* The list of servers comes from `vpngate.net` when the Servers tab is opened,
+  and the images of the map from `tile.openstreetmap.org` (*View ▸ Map images on
+  or off*). Both see your IP address.
+* Your external IP and position are asked from `ip-api.com` only if you say so.
+  Sotoportego asks the first time the Servers tab is opened; the choice is in
+  *View ▸ Show my external IP and position*.
 
 ### CLI
 
@@ -205,7 +227,7 @@ src/backend/   VPNBackend seam + OpenVPN, WireGuard and tailscale/ backends
 src/server/    The daemon (BApplication/BLooper), profile store, VPNGate fetcher
 src/cli/       sotoportego_cli
 src/gui/       Sotoportego — GUI (main window, tailnet map, VPNGate map, Deskbar)
-scripts/       make-hpkg.sh, verify-tunnel.sh
+scripts/       make-hpkg.sh, cross-build.sh, collect-catkeys.sh, verify-tunnel.sh
 ```
 
 | Binary               | MIME signature                              |

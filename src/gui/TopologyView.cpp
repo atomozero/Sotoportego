@@ -4,6 +4,7 @@
  */
 #include "TopologyView.h"
 
+#include <Catalog.h>
 #include <math.h>
 #include <string.h>
 
@@ -12,6 +13,10 @@
 #include <Window.h>
 
 #include "VPNProtocol.h"
+
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "Tailscale"
 
 
 // Palette.
@@ -322,7 +327,7 @@ TopologyView::Draw(BRect updateRect)
 	if (n == 0) {
 		SetFont(&plain);
 		SetHighColor(kColSub);
-		const char* msg = "No peers on this tailnet";
+		const char* msg = B_TRANSLATE("No peers in this network");
 		float mw = StringWidth(msg);
 		DrawString(msg, BPoint(center.x - mw / 2, b.bottom - 44));
 	}
@@ -332,10 +337,10 @@ TopologyView::Draw(BRect updateRect)
 	float ly = b.bottom - 14;
 	float lx = b.left + 14;
 	struct { rgb_color c; const char* t; } legend[] = {
-		{ kColDirect, "direct" },
-		{ kColRelay, "relay" },
-		{ kColOffline, "offline" },
-		{ kColExit, "exit node" }
+		{ kColDirect, B_TRANSLATE_COMMENT("direct", "path to a peer") },
+		{ kColRelay, B_TRANSLATE_COMMENT("relay", "path to a peer") },
+		{ kColOffline, B_TRANSLATE("offline") },
+		{ kColExit, B_TRANSLATE("exit node") }
 	};
 	for (int i = 0; i < 4; i++) {
 		SetHighColor(legend[i].c);

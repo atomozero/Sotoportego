@@ -12,7 +12,7 @@ set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 
-VERSION=0.4.0-1
+VERSION=0.5.0-1
 
 # Derive the build architecture from the machine we're building on (x86_64, x86,
 # ...) instead of hard-coding it, so the same script produces a correct package
@@ -62,6 +62,15 @@ mkdir -p "$STAGE/apps/Sotoportego"
 cp "$GUI"    "$STAGE/apps/Sotoportego/Sotoportego"
 cp "$SERVER" "$STAGE/apps/Sotoportego/sotoportego_server"
 cp "$CLI"    "$STAGE/apps/Sotoportego/sotoportego_cli"
+# The translations. English is in the program itself.
+CATALOGS=data/locale/catalogs/x-vnd.VePro-Sotoportego
+mkdir -p "$STAGE/$CATALOGS"
+for keys in src/gui/locales/*.catkeys; do
+	lang=$(basename "$keys" .catkeys)
+	[ "$lang" = en ] && continue
+	linkcatkeys -l "$lang" -s x-vnd.VePro-Sotoportego \
+		-o "$STAGE/$CATALOGS/$lang.catalog" "$keys"
+done
 mkdir -p "$STAGE/bin"
 ln -s ../apps/Sotoportego/sotoportego_cli "$STAGE/bin/sotoportego_cli"
 # The checked-in PackageInfo carries an @ARCH@ placeholder so it stays

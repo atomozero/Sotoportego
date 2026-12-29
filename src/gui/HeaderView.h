@@ -11,7 +11,7 @@
 #include <String.h>
 #include <View.h>
 
-#include "VPNState.h"
+#include "Theme.h"
 
 class BBitmap;
 class BButton;
@@ -28,10 +28,10 @@ public:
 								HeaderView(const char* name);
 	virtual						~HeaderView();
 
-			// Update the state (drives the status-dot color) and the
-			// metadata line (e.g. "Disconnected" or "Connected - vpn:1194").
-			void				SetState(VPNState state);
-			void				SetSubtitle(const char* text);
+	// The state as a coloured label, a sentence that explains it and a note
+	// under the label.
+			void				SetStatus(Tone tone, const char* label,
+									const char* sentence, const char* note);
 
 			// Host the primary Connect/Disconnect button on the right of the
 			// banner. The button is reparented to (and thereafter owned by)
@@ -64,8 +64,10 @@ private:
 			void				_DrawStatusDot(BRect iconRect);
 			void				_LayoutActionButton();
 
-			VPNState			fState;
-			BString				fSubtitle;
+			Tone				fTone;
+			BString				fLabel;
+			BString				fSentence;
+			BString				fNote;
 			BButton*			fActionButton;
 			BMessenger			fEasterTarget;
 			uint32				fEasterWhat;

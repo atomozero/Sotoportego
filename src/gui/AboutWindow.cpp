@@ -4,6 +4,7 @@
  */
 #include "AboutWindow.h"
 
+#include <Catalog.h>
 #include <AppFileInfo.h>
 #include <Application.h>
 #include <Bitmap.h>
@@ -22,6 +23,11 @@
 
 #include "ClickableStringView.h"
 #include "HeaderView.h"
+#include "Theme.h"
+
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "About"
 
 
 static const uint32 kMsgClose = 'clse';
@@ -51,13 +57,12 @@ AppVersionText()
 		BFile file(&info.ref, B_READ_ONLY);
 		BAppFileInfo appInfo(&file);
 		if (appInfo.GetVersionInfo(&vi, B_APP_VERSION_KIND) == B_OK) {
-			text.SetToFormat("Version %" B_PRIu32 ".%" B_PRIu32 ".%" B_PRIu32,
-				vi.major, vi.middle, vi.minor);
+			text = B_TRANSLATE("Version %version%");
+			BString version;
+			version << vi.major << "." << vi.middle << "." << vi.minor;
+			text.ReplaceAll("%version%", version);
 		}
 	}
-	if (text.IsEmpty())
-		text = "Version";
-	text << "  \xc2\xb7  for Haiku";
 	return text;
 }
 
@@ -124,41 +129,34 @@ private:
 
 AboutWindow::AboutWindow()
 	:
-	BWindow(BRect(0, 0, 460, 320), "About Sotoportego", B_TITLED_WINDOW,
+	BWindow(BRect(0, 0, 460, 320), B_TRANSLATE("About Sotoportego"), B_TITLED_WINDOW,
 		B_NOT_RESIZABLE | B_NOT_ZOOMABLE | B_AUTO_UPDATE_SIZE_LIMITS)
 {
 	AboutHero* hero = new AboutHero(AppVersionText().String());
 
 	BStringView* tagline = new BStringView("tagline",
-		"A native VPN client for Haiku.");
+		B_TRANSLATE("A native VPN client for Haiku."));
 
 	BStringView* features = new BStringView("features",
-		"OpenVPN \xc2\xb7 WireGuard \xc2\xb7 Tailscale \xc2\xb7 daemon + GUI, CLI "
-		"and Deskbar over BMessage");
+		"OpenVPN \xc2\xb7 WireGuard \xc2\xb7 Tailscale \xc2\xb7 VPN Gate");
 	BFont small(be_plain_font);
 	small.SetSize(be_plain_font->Size() - 1);
 	features->SetFont(&small);
-	features->SetHighColor(tint_color(ui_color(B_PANEL_TEXT_COLOR), 0.7));
+	features->SetHighColor(muted_text_color());
 
-	BStringView* author = new BStringView("author", "by atomozero");
+	BStringView* author = new BStringView("author", B_TRANSLATE("by atomozero"));
 	BFont bold(be_bold_font);
 	author->SetFont(&bold);
 
 	ClickableStringView* link = new ClickableStringView("link", kProjectUrl);
 	link->SetClickMessage(new BMessage(kMsgOpenLink));
 
-	BStringView* thanks = new BStringView("thanks",
-		"Tailscale support built from scratch on the ts2021 protocol \xe2\x80\x94 "
-		"no Go, no Rust.");
-	thanks->SetFont(&small);
-	thanks->SetHighColor(tint_color(ui_color(B_PANEL_TEXT_COLOR), 0.7));
-
 	BStringView* license = new BStringView("license",
-		"Distributed under the terms of the MIT License.");
+		B_TRANSLATE("Distributed under the terms of the MIT License."));
 	license->SetFont(&small);
-	license->SetHighColor(tint_color(ui_color(B_PANEL_TEXT_COLOR), 0.6));
+	license->SetHighColor(muted_text_color());
 
-	BButton* ok = new BButton("ok", "OK", new BMessage(kMsgClose));
+	BButton* ok = new BButton("ok", B_TRANSLATE("OK"), new BMessage(kMsgClose));
 	ok->MakeDefault(true);
 
 	BLayoutBuilder::Group<>(this, B_VERTICAL, 0)
@@ -171,7 +169,6 @@ AboutWindow::AboutWindow()
 			.Add(author)
 			.Add(link)
 			.AddStrut(B_USE_SMALL_SPACING)
-			.Add(thanks)
 			.Add(license)
 			.AddStrut(B_USE_DEFAULT_SPACING)
 			.Add(new BSeparatorView(B_HORIZONTAL))

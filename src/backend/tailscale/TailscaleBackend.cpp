@@ -174,7 +174,16 @@ TailscaleBackend::State() const
 VPNStats
 TailscaleBackend::Stats() const
 {
-	return fStats;
+	// The traffic with all the peers.
+	VPNStats stats(fStats);
+	fSessionLock.Lock();
+	const std::vector<ts::ManagedPeer>& peers = fSession.Peers().Peers();
+	for (size_t i = 0; i < peers.size(); i++) {
+		stats.fBytesIn += (int64)peers[i].wg.RxBytes();
+		stats.fBytesOut += (int64)peers[i].wg.TxBytes();
+	}
+	fSessionLock.Unlock();
+	return stats;
 }
 
 

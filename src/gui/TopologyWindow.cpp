@@ -4,6 +4,7 @@
  */
 #include "TopologyWindow.h"
 
+#include <Catalog.h>
 #include <stdio.h>
 
 #include <Button.h>
@@ -18,6 +19,11 @@
 #include "PeersWindow.h"		// kMsgPeersData, kMsgExitNodeRequest
 #include "TopologyView.h"
 #include "VPNProtocol.h"
+#include "Theme.h"
+
+
+#undef B_TRANSLATION_CONTEXT
+#define B_TRANSLATION_CONTEXT "Tailscale"
 
 
 // Timers + panel actions.
@@ -26,26 +32,9 @@ static const uint32 kMsgAnimTick	= 'gTan';	// advance the flow animation
 static const uint32 kMsgUseExit		= 'gTue';	// info-panel exit-node button
 
 
-static BString
-human_bytes(int64 n)
-{
-	BString s;
-	double v = (double)n;
-	if (n < 1024)
-		s.SetToFormat("%lld B", (long long)n);
-	else if (n < 1024 * 1024)
-		s.SetToFormat("%.1f KB", v / 1024.0);
-	else if (n < 1024LL * 1024 * 1024)
-		s.SetToFormat("%.1f MB", v / (1024.0 * 1024.0));
-	else
-		s.SetToFormat("%.2f GB", v / (1024.0 * 1024.0 * 1024.0));
-	return s;
-}
-
-
 TopologyWindow::TopologyWindow(BWindow* parent, BMessenger server)
 	:
-	BWindow(BRect(0, 0, 760, 540), "Tailnet map", B_TITLED_WINDOW,
+	BWindow(BRect(0, 0, 760, 540), B_TRANSLATE("Map of the Tailscale network"), B_TITLED_WINDOW,
 		B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE),
 	fView(NULL),
 	fParent(parent),
@@ -60,12 +49,12 @@ TopologyWindow::TopologyWindow(BWindow* parent, BMessenger server)
 {
 	fView = new TopologyView("topology");
 
-	fInfoTitle = new BStringView("title", "Select a peer");
+	fInfoTitle = new BStringView("title", B_TRANSLATE("Select a peer"));
 	BFont bold(be_bold_font);
 	fInfoTitle->SetFont(&bold);
 	for (int i = 0; i < 6; i++)
 		fInfoRows[i] = new BStringView("row", "");
-	fExitButton = new BButton("exit", "Use as exit node",
+	fExitButton = new BButton("exit", B_TRANSLATE("Use as exit node"),
 		new BMessage(kMsgUseExit));
 	fExitButton->SetEnabled(false);
 
@@ -134,13 +123,13 @@ TopologyWindow::_SetRow(int i, const char* label, const char* value)
 void
 TopologyWindow::_ClearInfo()
 {
-	fInfoTitle->SetText("Select a peer");
+	fInfoTitle->SetText(B_TRANSLATE("Select a peer"));
 	for (int i = 0; i < 6; i++)
 		fInfoRows[i]->SetText("");
 	fSelectedExitCap = false;
 	fSelectedExitOn = false;
 	fExitButton->SetEnabled(false);
-	fExitButton->SetLabel("Use as exit node");
+	fExitButton->SetLabel(B_TRANSLATE("Use as exit node"));
 }
 
 
@@ -150,7 +139,7 @@ TopologyWindow::_ApplyData(const BMessage* data)
 	fLastStatus = *data;
 	const char* selfIP = NULL;
 	data->FindString(kFieldLocalIP, &selfIP);
-	fView->SetSelf("this device", selfIP);
+	fView->SetSelf(B_TRANSLATE("this computer"), selfIP);
 	fView->SetPeers(data);
 	fView->Invalidate();
 	if (fSelectedKey.Length() > 0)
@@ -190,38 +179,38 @@ TopologyWindow::_ShowPeerInfo(const char* nodeKey)
 		peer.FindInt32(kFieldPeerHsAge, &hsAge);
 		peer.FindInt32(kFieldPeerDerp, &derp);
 
-		fInfoTitle->SetText(name != NULL && *name != '\0' ? name : "(unknown)");
-		_SetRow(0, "Tailnet IP", ip != NULL ? ip : "\xe2\x80\x94");
-		_SetRow(1, "Status", online ? "online" : "offline");
+		fInfoTitle->SetText(name != NULL && *name != '\0' ? name : B_TRANSLATE("(unknown)"));
+		_SetRow(0, B_TRANSLATE("Tailscale IP"), ip != NULL ? ip : "\xe2\x80\x94");
+		_SetRow(1, B_TRANSLATE("State"), online ? B_TRANSLATE("online") : B_TRANSLATE("offline"));
 
 		BString pathStr(path != NULL ? path : "\xe2\x80\x94");
 		if (path != NULL && strcmp(path, "direct") == 0 && endpoint != NULL
 				&& *endpoint != '\0')
-			pathStr.SetToFormat("direct \xe2\x80\x94 %s", endpoint);
+			pathStr.SetToFormat(B_TRANSLATE("direct, %s"), endpoint);
 		else if (path != NULL && strcmp(path, "relay") == 0) {
 			if (derpCode != NULL && *derpCode != '\0')
-				pathStr.SetToFormat("relay via %s", derpCode);
+				pathStr.SetToFormat(B_TRANSLATE("relay through %s"), derpCode);
 			else if (derp > 0)
-				pathStr.SetToFormat("relay (region %d)", (int)derp);
+				pathStr.SetToFormat(B_TRANSLATE("relay (region %d)"), (int)derp);
 		}
-		_SetRow(2, "Path", pathStr.String());
+		_SetRow(2, B_TRANSLATE("Path"), pathStr.String());
 
 		BString hs;
 		if (hsAge < 0)
 			hs = "\xe2\x80\x94";
 		else if (hsAge < 60)
-			hs.SetToFormat("%ds ago", (int)hsAge);
+			hs.SetToFormat(B_TRANSLATE("%d s ago"), (int)hsAge);
 		else
-			hs.SetToFormat("%dm %ds ago", (int)hsAge / 60, (int)hsAge % 60);
-		_SetRow(3, "Handshake", hs.String());
+			hs.SetToFormat(B_TRANSLATE("%d min %d s ago"), (int)hsAge / 60, (int)hsAge % 60);
+		_SetRow(3, B_TRANSLATE("Handshake"), hs.String());
 
-		_SetRow(4, "Sent", human_bytes(tx).String());
-		_SetRow(5, "Received", human_bytes(rx).String());
+		_SetRow(4, B_TRANSLATE("Sent"), format_bytes(tx).String());
+		_SetRow(5, B_TRANSLATE("Received"), format_bytes(rx).String());
 
 		fSelectedExitCap = exitCap;
 		fSelectedExitOn = exitOn;
 		fExitButton->SetEnabled(exitCap);
-		fExitButton->SetLabel(exitOn ? "Stop exit node" : "Use as exit node");
+		fExitButton->SetLabel(exitOn ? B_TRANSLATE("Stop using the exit node") : B_TRANSLATE("Use as exit node"));
 		return;
 	}
 	// Peer no longer present.

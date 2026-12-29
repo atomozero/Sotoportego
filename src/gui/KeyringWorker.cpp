@@ -14,6 +14,7 @@
 static const uint32 kMsgKeyringLoad		= 'kLod';
 static const uint32 kMsgKeyringSave		= 'kSav';
 static const uint32 kMsgKeyringForget	= 'kFgt';
+static const uint32 kMsgKeyringRename	= 'kwRn';
 
 
 KeyringWorker::KeyringWorker()
@@ -62,6 +63,17 @@ KeyringWorker::Save(const BMessenger& worker, const char* profile,
 
 
 /*static*/ void
+KeyringWorker::Rename(const BMessenger& worker, const char* oldName,
+	const char* newName)
+{
+	BMessage request(kMsgKeyringRename);
+	request.AddString("profile", oldName);
+	request.AddString("new", newName);
+	worker.SendMessage(&request);
+}
+
+
+/*static*/ void
 KeyringWorker::Forget(const BMessenger& worker, const char* profile,
 	SecretKind kind)
 {
@@ -76,7 +88,8 @@ void
 KeyringWorker::MessageReceived(BMessage* message)
 {
 	if (message->what != kMsgKeyringLoad && message->what != kMsgKeyringSave
-			&& message->what != kMsgKeyringForget) {
+			&& message->what != kMsgKeyringForget
+			&& message->what != kMsgKeyringRename) {
 		BLooper::MessageReceived(message);
 		return;
 	}
@@ -86,6 +99,12 @@ KeyringWorker::MessageReceived(BMessage* message)
 	if (message->FindString("profile", &profile) != B_OK || profile == NULL
 			|| *profile == '\0')
 		return;
+	if (message->what == kMsgKeyringRename) {
+		const char* newName = message->GetString("new", "");
+		if (*newName != '\0')
+			_Rename(profile, newName);
+		return;
+	}
 	message->FindInt32("kind", &kind);
 	BString id = _KeyId(profile, kind);
 
@@ -142,5 +161,29 @@ KeyringWorker::MessageReceived(BMessage* message)
 				keystore.RemoveKey(existing);
 			break;
 		}
+	}
+}
+
+
+void
+KeyringWorker::_Rename(const char* oldName, const char* newName)
+{
+	BKeyStore keystore;
+	for (int32 kind = kPassword; kind <= kAuthKey; kind++) {
+		// Whatever another profile of that name left behind isn't ours.
+		BString newId = _KeyId(newName, kind);
+		BPasswordKey stale;
+		if (keystore.GetKey(B_KEY_TYPE_PASSWORD, newId, stale) == B_OK)
+			keystore.RemoveKey(stale);
+
+		BPasswordKey key;
+		if (keystore.GetKey(B_KEY_TYPE_PASSWORD, _KeyId(oldName, kind), key)
+				!= B_OK) {
+			continue;
+		}
+		BPasswordKey moved(key.Password(), B_KEY_PURPOSE_NETWORK, newId,
+			key.SecondaryIdentifier());
+		if (keystore.AddKey(moved) == B_OK)
+			keystore.RemoveKey(key);
 	}
 }
