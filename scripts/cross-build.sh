@@ -27,6 +27,11 @@ HOST_GEN=${HOST_GEN:-$HC/haiku/generated.arm}
 TOOLS=$HOST_GEN/objects/linux/x86_64/release/tools
 export LD_LIBRARY_PATH=$HOST_GEN/objects/linux/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
 
+# The catalog tools hash the texts, and must do it as the locale kit of the
+# target does: take them from a current RenkuOS tree, not from an older one.
+LOCALE_GEN=${LOCALE_GEN:-$HOME/renku/Source/generated.x86_64}
+LINKCATKEYS=$LOCALE_GEN/objects/linux/x86_64/release/tools/locale/linkcatkeys
+
 case "$ARCH" in
 x86_64)
 	# Wrapper: x86_64 cross g++ with the right --sysroot (adds -lgcc_s on link).
@@ -78,7 +83,7 @@ riscv64)
 esac
 
 for f in "$TOOLS/rc/rc" "$TOOLS/xres" "$TOOLS/resattr/resattr" \
-		"$TOOLS/package/package" "$TOOLS/locale/linkcatkeys" "$CLV"; do
+		"$TOOLS/package/package" "$LINKCATKEYS" "$CLV"; do
 	[ -e "$f" ] || { echo "error: missing $f" >&2; exit 1; }
 done
 
@@ -179,7 +184,7 @@ for keys in "$KEYS"/*.catkeys; do
 		echo "error: $keys and en.catkeys have different texts" >&2
 		exit 1
 	fi
-	"$TOOLS/locale/linkcatkeys" -l "$lang" -s x-vnd.VePro-Sotoportego \
+	LD_LIBRARY_PATH=$LOCALE_GEN/objects/linux/lib "$LINKCATKEYS" -l "$lang" -s x-vnd.VePro-Sotoportego \
 		-o "$STAGE/$CATALOGS/$lang.catalog" "$keys"
 done
 chmod -R u=rwX,go=rX "$STAGE/data"

@@ -1,4 +1,4 @@
-1	english	x-vnd.VePro-Sotoportego	1013695794
+1	english	x-vnd.VePro-Sotoportego	506359090
 No peers in this network	Tailscale		No peers in this network
 Events	Statistics		Events
 Connects again, but meanwhile traffic leaves	Status		Connects again, but meanwhile traffic leaves
@@ -12,7 +12,6 @@ Leaves outside the VPN	Status		Leaves outside the VPN
 in use	Tailscale	exit node	in use
 Routes and DNS are checked every second	Main window		Routes and DNS are checked every second
 Even when it names only some networks	Edit connection		Even when it names only some networks
-Create a Tailscale account…	Main window		Create a Tailscale account…
 available	Tailscale	exit node	available
 The servers of the VPN	Main window		The servers of the VPN
 %d s	Units		%d s
@@ -21,6 +20,7 @@ Forget the saved password of \"%name%\"?\n\nYou will be asked for it the next ti
 Cancel	Main window		Cancel
 Tailscale IP	Tailscale		Tailscale IP
 Auth key (optional):	Add Tailscale		Auth key (optional):
+Community forum…	Main window		Community forum…
 Tailscale peers	Tailscale		Tailscale peers
 VPN Gate servers are run by volunteers. They can see the traffic that isn't encrypted, and usually keep logs for 2 weeks.	Servers		VPN Gate servers are run by volunteers. They can see the traffic that isn't encrypted, and usually keep logs for 2 weeks.
 Save	Servers		Save
@@ -32,7 +32,6 @@ Received	Tailscale		Received
 Connected to %name%. Only %what% goes through the VPN, as the profile asks.	Status		Connected to %name%. Only %what% goes through the VPN, as the profile asks.
 Removed the route of %text% that had come back	Statistics		Removed the route of %text% that had come back
 Waiting	Main window		Waiting
-Import a configuration file…	Main window		Import a configuration file…
 Logs kept: %policy%	Servers		Logs kept: %policy%
 Finish signing in with your browser.	Status		Finish signing in with your browser.
 State	Main window		State
@@ -57,15 +56,11 @@ Show all servers	Main window		Show all servers
 Connect	Sign in		Connect
 Show	Main window		Show
 Not connecting: something else was chosen while waiting for the keyring	Main window		Not connecting: something else was chosen while waiting for the keyring
-Tailscale network…	Main window		Tailscale network…
 Connected to %name%.	Status		Connected to %name%.
 by atomozero	About		by atomozero
 OK	Main window		OK
 Adds the server to your connections	Servers		Adds the server to your connections
 Response	Servers		Response
-Connecting to %name%…	Status		Connecting to %name%…
-Open Sotoportego…	Deskbar		Open Sotoportego…
-Signing in to %name%…	Status		Signing in to %name%…
 The Sotoportego daemon doesn't answer.\n\nIt is installed together with this program: install the package again, or restart the computer.	Main window		The Sotoportego daemon doesn't answer.\n\nIt is installed together with this program: install the package again, or restart the computer.
 Remove the connection \"%name%\"?	Main window		Remove the connection \"%name%\"?
 Connects again	Main window		Connects again
@@ -82,11 +77,8 @@ Password:	Sign in		Password:
 Connecting again, attempt %text%	Statistics		Connecting again, attempt %text%
 Connected to %name%. Only your Tailscale devices are reached through the VPN.	Status		Connected to %name%. Only your Tailscale devices are reached through the VPN.
 Time	Statistics		Time
-Getting the list of servers from vpngate.net…	Servers		Getting the list of servers from vpngate.net…
-Open the admin console…	Main window		Open the admin console…
 Quit	Main window		Quit
 Don't show	Main window		Don't show
-Peers and exit node…	Main window		Peers and exit node…
 Not protected	Status		Not protected
 Servers in this place	Servers		Servers in this place
 Handshake	Tailscale		Handshake
@@ -97,12 +89,12 @@ The Sotoportego daemon doesn't answer	Servers		The Sotoportego daemon doesn't an
 Checking	Status		Checking
 The connection was lost. Traffic leaves without the VPN.	Status		The connection was lost. Traffic leaves without the VPN.
 Disconnect	Main window		Disconnect
-Add a Tailscale network…	Main window		Add a Tailscale network…
 Servers	Main window		Servers
 Server:	Statistics		Server:
 Connected	Main window		Connected
 Connecting to %text%	Statistics		Connecting to %text%
 As the server says	Main window		As the server says
+About Sotoportego…	Main window		About Sotoportego…
 End the current connection first	Servers		End the current connection first
 Data: vpngate.net	Main window		Data: vpngate.net
 waiting for a network	Status		waiting for a network
@@ -112,6 +104,7 @@ Doesn't leave outside the VPN	Status		Doesn't leave outside the VPN
 Join a Tailscale network	Add Tailscale		Join a Tailscale network
 The saved password was removed; you will be asked for it the next time you connect.	Main window		The saved password was removed; you will be asked for it the next time you connect.
 never	Main window	last use of a connection	never
+Map of the network…	Main window		Map of the network…
 Refresh list	Servers		Refresh list
 Traffic stopped	Status		Traffic stopped
 Connected to %name%. All traffic and all name lookups go through the VPN.	Status		Connected to %name%. All traffic and all name lookups go through the VPN.
@@ -127,10 +120,10 @@ Path	Tailscale		Path
 Copied: you can paste it in the report	Main window		Copied: you can paste it in the report
 Control server:	Add Tailscale		Control server:
 ways around the VPN	Statistics		ways around the VPN
+From a file (.ovpn or .conf)…	Main window		From a file (.ovpn or .conf)…
 Haiku asks whether Sotoportego may read the saved password.	Main window		Haiku asks whether Sotoportego may read the saved password.
 The VPN connection failed.	Main window		The VPN connection failed.
 Version %version%	About		Version %version%
-Add…	Main window		Add…
 All	Servers		All
 The copy leaves out IPs and position	Main window		The copy leaves out IPs and position
 A native VPN client for Haiku.	About		A native VPN client for Haiku.
@@ -146,7 +139,6 @@ What happened	Statistics		What happened
 Another connection has this name already.	Edit connection		Another connection has this name already.
 Could not get the list of servers: %error%	Servers		Could not get the list of servers: %error%
 %d s ago	Tailscale		%d s ago
-Edit…	Main window		Edit…
 View	Main window		View
 Waiting for a network to connect to %name%. Traffic leaves without a VPN.	Main window		Waiting for a network to connect to %name%. Traffic leaves without a VPN.
 Traffic leaves from your own network, without a VPN.	Status		Traffic leaves from your own network, without a VPN.
@@ -155,6 +147,7 @@ User name:	Sign in		User name:
 Exit node	Tailscale		Exit node
 nothing	Main window		nothing
 Forget	Main window		Forget
+Create a Tailscale account…	Main window		Create a Tailscale account…
 Connected to %name%, but no network goes through the VPN.	Status		Connected to %name%, but no network goes through the VPN.
 Connected to %text%	Statistics		Connected to %text%
 Names (DNS)	Edit connection		Names (DNS)
@@ -165,7 +158,6 @@ All traffic	Edit connection		All traffic
 Connect	Main window		Connect
 Received	Main window		Received
 Cancel	Sign in		Cancel
-Community forum…	Main window		Community forum…
 Zoom the map in	Main window		Zoom the map in
 Names are looked up through the VPN: %text%	Statistics		Names are looked up through the VPN: %text%
 %name%, outside the VPN	Status		%name%, outside the VPN
@@ -185,6 +177,7 @@ Traffic	Status		Traffic
 Connections	Main window		Connections
 what the server says	Main window		what the server says
 Disconnected	Status		Disconnected
+Import a configuration file…	Main window		Import a configuration file…
 Import OpenVPN or WireGuard files	Main window		Import OpenVPN or WireGuard files
 The changes are used from the next time you connect.	Main window		The changes are used from the next time you connect.
 Connection lost	Statistics		Connection lost
@@ -214,6 +207,7 @@ Your Tailscale devices only; the rest leaves as usual	Status		Your Tailscale dev
 What goes through the VPN	Edit connection		What goes through the VPN
 Doesn't connect again	Main window		Doesn't connect again
 Names are looked up outside the VPN: %text%	Statistics		Names are looked up outside the VPN: %text%
+Tailscale network…	Main window		Tailscale network…
 Server	Servers		Server
 Those of your network	Main window		Those of your network
 \"%name%\", the connection to start at launch, no longer exists	Main window		\"%name%\", the connection to start at launch, no longer exists
@@ -223,6 +217,9 @@ Machine	Tailscale		Machine
 online	Tailscale		online
 IP in the tunnel:	Statistics		IP in the tunnel:
 Connecting	Status		Connecting
+Connecting to %name%…	Status		Connecting to %name%…
+Open Sotoportego…	Deskbar		Open Sotoportego…
+Signing in to %name%…	Status		Signing in to %name%…
 Leaves as usual	Status		Leaves as usual
 The connection failed. Traffic leaves without a VPN.	Status		The connection failed. Traffic leaves without a VPN.
 not connected	Statistics		not connected
@@ -241,17 +238,20 @@ User name:	Edit connection		User name:
 relay (region %d)	Tailscale		relay (region %d)
 offline	Tailscale		offline
 Edit \"%name%\"	Edit connection		Edit \"%name%\"
+Getting the list of servers from vpngate.net…	Servers		Getting the list of servers from vpngate.net…
+Open the admin console…	Main window		Open the admin console…
 Distributed under the terms of the MIT License.	About		Distributed under the terms of the MIT License.
 Error: %text%	Statistics		Error: %text%
 The DNS servers of the VPN	Edit connection		The DNS servers of the VPN
+Peers and exit node…	Main window		Peers and exit node…
 Leave it empty to sign in with your browser.	Add Tailscale		Leave it empty to sign in with your browser.
 Connected for	Main window		Connected for
 Leaves only through the tunnel	Status		Leaves only through the tunnel
+Add a Tailscale network…	Main window		Add a Tailscale network…
 After a drop	Status		After a drop
 only my devices	Main window		only my devices
 1 connection	Main window		1 connection
 yesterday, %time%	Main window		yesterday, %time%
-About Sotoportego…	Main window		About Sotoportego…
 Connect to this one	Servers		Connect to this one
 There is a connection named \"%name%\" already.\n\nReplace it?	Main window		There is a connection named \"%name%\" already.\n\nReplace it?
 OK	Add Tailscale		OK
@@ -259,7 +259,6 @@ Disconnect	Deskbar		Disconnect
 Statistics	Main window		Statistics
 In its file: %what%	Edit connection		In its file: %what%
 Connection lost, %name%.	Status		Connection lost, %name%.
-Map of the network…	Main window		Map of the network…
 Connecting at launch: %name%	Main window		Connecting at launch: %name%
 Sending	Statistics		Sending
 Routes put back and removed	Statistics		Routes put back and removed
@@ -268,11 +267,11 @@ None	Main window	no connection at launch	None
 Zoom the map out	Main window		Zoom the map out
 Add	Add Tailscale		Add
 Use as exit node	Tailscale		Use as exit node
-From a file (.ovpn or .conf)…	Main window		From a file (.ovpn or .conf)…
 Map of the Tailscale network	Tailscale		Map of the Tailscale network
 Only %name%; the rest leaves as usual	Status		Only %name%; the rest leaves as usual
 Connection lost, %name%. Meanwhile nothing leaves this computer.	Status		Connection lost, %name%. Meanwhile nothing leaves this computer.
 Save	Edit connection		Save
+Add…	Main window		Add…
 Sent	Main window		Sent
 Through the VPN: %name%	Main window		Through the VPN: %name%
 Connect again after a drop	Edit connection		Connect again after a drop
@@ -287,6 +286,7 @@ Connecting	Main window		Connecting
 next attempt in %name% s	Status		next attempt in %name% s
 %name% networks	Status		%name% networks
 The connection needs a name.	Edit connection		The connection needs a name.
+Edit…	Main window		Edit…
 %name% was not made by Sotoportego, so it stays.	Main window		%name% was not made by Sotoportego, so it stays.
 Who runs the network sees the names you look up	Edit connection		Who runs the network sees the names you look up
 Some networks only	Status		Some networks only

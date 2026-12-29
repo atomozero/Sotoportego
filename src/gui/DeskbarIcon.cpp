@@ -86,6 +86,14 @@ DeskbarIcon::~DeskbarIcon()
 }
 
 
+extern "C" __attribute__((used, visibility("default"))) BView*
+instantiate_deskbar_item(float maxWidth, float maxHeight)
+{
+	float side = maxHeight < 16 ? 16 : maxHeight;
+	return new DeskbarIcon(BRect(0, 0, side - 1, side - 1));
+}
+
+
 BArchivable*
 DeskbarIcon::Instantiate(BMessage* archive)
 {
@@ -449,19 +457,13 @@ DeskbarIcon::AddToDeskbar()
 	if (deskbar.HasItem(kDeskbarItemName))
 		return B_OK;
 
-	// Mose-style: hand Deskbar a freshly constructed BView and let it take
-	// over. Archive() encodes our binary's MIME signature so Deskbar can
-	// reload the class after a reboot via load_add_on()/Instantiate().
-	float side = deskbar.MaxItemHeight();
-	if (side < 16)
-		side = 16;
-
-	DeskbarIcon* view = new DeskbarIcon(BRect(0, 0, side, side));
-	int32 id = -1;
-	status_t result = deskbar.AddItem(view, &id);
-	// Deskbar keeps its own copy of the archived view; delete the local
-	// instance whether or not the add succeeded.
-	delete view;
+	// Deskbar remembers the program an icon comes from, and asks it for a new
+	// one with instantiate_deskbar_item() at every start. An icon added as a
+	// view would be gone after a reboot.
+	app_info info;
+	status_t result = be_app->GetAppInfo(&info);
+	if (result == B_OK)
+		result = deskbar.AddItem(&info.ref);
 	return result;
 }
 

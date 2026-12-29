@@ -355,6 +355,10 @@ SessionStatus::GetCheck(Check check, BString& title, BString& text) const
 				}
 				return TONE_WARNING;
 			}
+			if (protection.level == PROTECTION_BLOCKED) {
+				text = B_TRANSLATE("Stopped: nothing leaves");
+				return TONE_WARNING;
+			}
 			if (protection.traffic == TRAFFIC_INSIDE) {
 				text = B_TRANSLATE("Leaves only through the tunnel");
 				return TONE_GOOD;

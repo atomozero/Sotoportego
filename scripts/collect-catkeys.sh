@@ -11,9 +11,9 @@ set -e
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 HC=${HAIKU_CROSS:-$HOME/haiku-arm}
-HOST_GEN=${HOST_GEN:-$HC/haiku/generated.arm}
-TOOLS=$HOST_GEN/objects/linux/x86_64/release/tools
-export LD_LIBRARY_PATH=$HOST_GEN/objects/linux/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+LOCALE_GEN=${LOCALE_GEN:-$HOME/renku/Source/generated.x86_64}
+TOOLS=$LOCALE_GEN/objects/linux/x86_64/release/tools
+export LD_LIBRARY_PATH=$LOCALE_GEN/objects/linux/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
 CXX=${CXX:-$HC/cinema-build/x64-g++}
 PRIV=${PRIV:-$HC/haiku-renku/headers/private}
 

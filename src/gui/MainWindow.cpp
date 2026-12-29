@@ -942,6 +942,12 @@ MainWindow::_HandleStatus(BMessage* message)
 	fStatus.Update(*message);
 	fStats.Unarchive(*message);
 
+	// Opened during a session: show that connection.
+	if (!fGotStatus && fStatus.hasProfile) {
+		fSelectedName = fStatus.profile.fName;
+		_RefreshProfileList();
+	}
+
 	// A Tailscale sign-in reports its page in the detail.
 	if (fStatus.state == VPN_STATE_AUTHENTICATING)
 		_MaybeOpenAuthURL(fStatus.detail);
