@@ -42,10 +42,13 @@ enum ProtectionTraffic {
 struct Protection {
 								Protection();
 
-	// Judges the given table. `servers` are the DNS servers in use.
+	// Judges the given table. `servers` are the DNS servers in use, `before`
+	// those that a session has put aside.
 			void				Look(const std::vector<RouteTable::Route>& ipv4,
 									const std::vector<RouteTable::Route>& ipv6,
-									const std::vector<BString>& servers);
+									const std::vector<BString>& servers,
+									const std::vector<BString>& before
+										= std::vector<BString>());
 	// The same for the system as it is now. False when the table can't be
 	// read; nothing is known then, so everything counts as outside.
 			bool				LookAtSystem();
@@ -65,6 +68,10 @@ struct Protection {
 			ProtectionLevel		level;
 			ProtectionTraffic	traffic;
 			bool				dnsInside;
+	// libnetwork reads resolv.conf once per program: those opened before the
+	// session go on asking the servers of then, and reach them around the
+	// tunnel (they mostly are in the local network).
+			bool				oldDnsOutside;
 			bool				ipv6Outside;	// IPv6 leaves around the tunnel
 			std::vector<BString> dnsServers;
 			std::vector<BString> networks;		// what the tunnel carries

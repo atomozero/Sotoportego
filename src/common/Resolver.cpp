@@ -17,13 +17,23 @@ extern "C" {
 }
 
 
+// There is one state for each lookup that ever ran at the same time as others.
+// The daemon never has more threads than this looking names up.
+static const int kMaxStates = 8;
+
+
 void
 refresh_resolver()
 {
-	res_state state = __res_get_state();
-	if (state == NULL)
-		return;
-	res_ninit(state);
-		// closes and frees what the state had
-	__res_put_state(state);
+	res_state states[kMaxStates];
+	int count = 0;
+	while (count < kMaxStates) {
+		states[count] = __res_get_state();
+		if (states[count] == NULL)
+			break;
+		res_ninit(states[count++]);
+			// closes and frees what the state had
+	}
+	while (count > 0)
+		__res_put_state(states[--count]);
 }

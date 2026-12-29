@@ -1,4 +1,4 @@
-1	english	x-vnd.VePro-Sotoportego	1303402909
+1	english	x-vnd.VePro-Sotoportego	114419165
 No peers in this network	Tailscale		No peers in this network
 Events	Statistics		Events
 Connects again, but meanwhile traffic leaves	Status		Connects again, but meanwhile traffic leaves
@@ -56,6 +56,7 @@ Traffic in the VPN	Main window		Traffic in the VPN
 When you connect, your browser opens to sign in.	Add Tailscale		When you connect, your browser opens to sign in.
 Show all servers	Main window		Show all servers
 Connect	Sign in		Connect
+%name%, through the VPN; outside it for programs that were already open	Status		%name%, through the VPN; outside it for programs that were already open
 Show	Main window		Show
 Not connecting: something else was chosen while waiting for the keyring	Main window		Not connecting: something else was chosen while waiting for the keyring
 Connected to %name%.	Status		Connected to %name%.
@@ -75,6 +76,7 @@ direct, %s	Tailscale		direct, %s
 The network needs a name.	Add Tailscale		The network needs a name.
 No server set: names don't work	Status		No server set: names don't work
 Password:	Sign in		Password:
+%name%, through the VPN	Status		%name%, through the VPN
 Connecting again, attempt %text%	Statistics		Connecting again, attempt %text%
 Connected to %name%. Only your Tailscale devices are reached through the VPN.	Status		Connected to %name%. Only your Tailscale devices are reached through the VPN.
 Time	Statistics		Time
@@ -99,6 +101,7 @@ About Sotoportego…	Main window		About Sotoportego…
 End the current connection first	Servers		End the current connection first
 Data: vpngate.net	Main window		Data: vpngate.net
 waiting for a network	Status		waiting for a network
+Connected to %name%. Reopen the programs that were open before: they look names up outside the VPN.	Status		Connected to %name%. Reopen the programs that were open before: they look names up outside the VPN.
 The server is part of the imported file	Edit connection		The server is part of the imported file
 the last at %time%	Statistics		the last at %time%
 Doesn't leave outside the VPN	Status		Doesn't leave outside the VPN
@@ -223,7 +226,6 @@ Connecting to %name%…	Status		Connecting to %name%…
 Open Sotoportego…	Deskbar		Open Sotoportego…
 Signing in to %name%…	Status		Signing in to %name%…
 Leaves as usual	Status		Leaves as usual
-%name%, through the VPN. Programs that were already open may still ask the old servers	Status		%name%, through the VPN. Programs that were already open may still ask the old servers
 The connection failed. Traffic leaves without a VPN.	Status		The connection failed. Traffic leaves without a VPN.
 not connected	Statistics		not connected
 External IP %name%	Status		External IP %name%

@@ -33,7 +33,8 @@ parse_route(const char* text)
 
 static void
 check(const char* what, const char* const* table, const char* dns,
-	VPNState state, bool wantsAll, bool expected, const char* result)
+	VPNState state, bool wantsAll, bool expected, const char* result,
+	const char* before = "")
 {
 	std::vector<RouteTable::Route> ipv4, ipv6;
 	for (; *table != NULL; table++) {
@@ -44,12 +45,17 @@ check(const char* what, const char* const* table, const char* dns,
 	if (dns[0] != '\0')
 		servers.push_back(dns);
 
+	std::vector<BString> old;
+	if (before[0] != '\0')
+		old.push_back(before);
+
 	Protection protection;
-	protection.Look(ipv4, ipv6, servers);
+	protection.Look(ipv4, ipv6, servers, old);
 	protection.Judge(state, wantsAll, expected);
 	BString got(protection_name(protection.level));
 	got << (protection.dnsInside ? " dns" : "")
-		<< (protection.ipv6Outside ? " ipv6" : "");
+		<< (protection.ipv6Outside ? " ipv6" : "")
+		<< (protection.oldDnsOutside ? " olddns" : "");
 	bool ok = got == result;
 	printf("%s  %s\n", ok ? "PASS" : "FAIL", what);
 	if (!ok) {
@@ -92,6 +98,12 @@ main()
 		true, "full dns");
 	check("no DNS server", full, "", VPN_STATE_CONNECTED, true, true,
 		"partial");
+	check("old DNS server in the LAN", full, "10.8.0.1", VPN_STATE_CONNECTED,
+		true, true, "full dns olddns", "10.0.2.3");
+	check("old DNS server on the internet", full, "10.8.0.1",
+		VPN_STATE_CONNECTED, true, true, "full dns", "9.9.9.9");
+	check("old IPv6 DNS server, no way to it", full, "10.8.0.1",
+		VPN_STATE_CONNECTED, true, true, "full dns", "fec0::3");
 	check("tunnel down, routes kept", full, "10.8.0.1", VPN_STATE_RECONNECTING,
 		true, true, "blocked dns");
 

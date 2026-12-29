@@ -257,6 +257,11 @@ SessionStatus::Sentence() const
 	bool connected = state == VPN_STATE_CONNECTED;
 	switch (protection.level) {
 		case PROTECTION_FULL:
+			if (protection.oldDnsOutside) {
+				return fill(B_TRANSLATE("Connected to %name%. Reopen the "
+					"programs that were open before: they look names up "
+					"outside the VPN."), name);
+			}
 			return fill(B_TRANSLATE("Connected to %name%. All traffic goes "
 				"through the VPN."), name);
 
@@ -402,10 +407,12 @@ SessionStatus::GetCheck(Check check, BString& title, BString& text) const
 				return TONE_WARNING;
 			}
 			if (protection.dnsInside) {
-				// libnetwork reads resolv.conf once per program.
-				text = fill(B_TRANSLATE("%name%, through the VPN. Programs "
-					"that were already open may still ask the old servers"),
-					servers);
+				if (protection.oldDnsOutside) {
+					text = fill(B_TRANSLATE("%name%, through the VPN; "
+						"outside it for programs that were already open"), servers);
+					return TONE_WARNING;
+				}
+				text = fill(B_TRANSLATE("%name%, through the VPN"), servers);
 				return TONE_GOOD;
 			}
 			text = fill(B_TRANSLATE("%name%, outside the VPN"), servers);

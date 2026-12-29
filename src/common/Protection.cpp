@@ -16,6 +16,9 @@
 
 static const char* const kResolvConf
 	= "/boot/system/settings/network/resolv.conf";
+// See TunnelDns: what was there before the session.
+static const char* const kResolvBackup
+	= "/boot/system/settings/network/resolv.conf.sotoportego";
 
 
 const char*
@@ -59,15 +62,15 @@ covers(const RouteTable::Route& route, const uint8* address)
 }
 
 
-// Whether the most specific route to the address is one of a tunnel.
-static bool
-goes_inside(const BString& address, const std::vector<RouteTable::Route>& ipv4,
+// The most specific route to the address, or NULL.
+static const RouteTable::Route*
+find_route(const BString& address, const std::vector<RouteTable::Route>& ipv4,
 	const std::vector<RouteTable::Route>& ipv6)
 {
 	bool isIPv6 = address.FindFirst(':') >= 0;
 	uint8 raw[16];
 	if (inet_pton(isIPv6 ? AF_INET6 : AF_INET, address.String(), raw) != 1)
-		return false;
+		return NULL;
 
 	const std::vector<RouteTable::Route>& routes = isIPv6 ? ipv6 : ipv4;
 	const RouteTable::Route* best = NULL;
@@ -79,14 +82,33 @@ goes_inside(const BString& address, const std::vector<RouteTable::Route>& ipv4,
 			bestBits = bits;
 		}
 	}
-	return best != NULL && RouteTable::IsTunnel(best->iface);
+	return best;
+}
+
+
+static bool
+goes_inside(const BString& address, const std::vector<RouteTable::Route>& ipv4,
+	const std::vector<RouteTable::Route>& ipv6)
+{
+	const RouteTable::Route* route = find_route(address, ipv4, ipv6);
+	return route != NULL && RouteTable::IsTunnel(route->iface);
+}
+
+
+static bool
+leaves_outside(const BString& address,
+	const std::vector<RouteTable::Route>& ipv4,
+	const std::vector<RouteTable::Route>& ipv6)
+{
+	const RouteTable::Route* route = find_route(address, ipv4, ipv6);
+	return route != NULL && !RouteTable::IsTunnel(route->iface);
 }
 
 
 static void
-read_servers(std::vector<BString>& outServers)
+read_servers(const char* path, std::vector<BString>& outServers)
 {
-	BFile file(kResolvConf, B_READ_ONLY);
+	BFile file(path, B_READ_ONLY);
 	char buffer[4096];
 	ssize_t got = file.InitCheck() == B_OK
 		? file.Read(buffer, sizeof(buffer) - 1) : -1;
@@ -113,6 +135,7 @@ Protection::Protection()
 	level(PROTECTION_NONE),
 	traffic(TRAFFIC_OUTSIDE),
 	dnsInside(false),
+	oldDnsOutside(false),
 	ipv6Outside(false),
 	dnsServers(),
 	networks()
@@ -123,7 +146,7 @@ Protection::Protection()
 void
 Protection::Look(const std::vector<RouteTable::Route>& ipv4,
 	const std::vector<RouteTable::Route>& ipv6,
-	const std::vector<BString>& servers)
+	const std::vector<BString>& servers, const std::vector<BString>& before)
 {
 	bool inside = false;
 	bool outside = false;
@@ -160,6 +183,11 @@ Protection::Look(const std::vector<RouteTable::Route>& ipv4,
 	dnsInside = !servers.empty();
 	for (size_t i = 0; i < servers.size(); i++)
 		dnsInside = dnsInside && goes_inside(servers[i], ipv4, ipv6);
+	oldDnsOutside = false;
+	for (size_t i = 0; i < before.size(); i++) {
+		oldDnsOutside = oldDnsOutside
+			|| leaves_outside(before[i], ipv4, ipv6);
+	}
 }
 
 
@@ -169,14 +197,16 @@ Protection::LookAtSystem()
 	std::vector<RouteTable::Route> ipv4;
 	std::vector<RouteTable::Route> ipv6;
 	std::vector<BString> servers;
-	read_servers(servers);
+	std::vector<BString> before;
+	read_servers(kResolvConf, servers);
+	read_servers(kResolvBackup, before);
 	if (!RouteTable::Read(false, ipv4) || !RouteTable::Read(true, ipv6)) {
 		*this = Protection();
 		dnsServers = servers;
 		ipv6Outside = true;
 		return false;
 	}
-	Look(ipv4, ipv6, servers);
+	Look(ipv4, ipv6, servers, before);
 	return true;
 }
 
@@ -206,7 +236,8 @@ bool
 Protection::operator==(const Protection& other) const
 {
 	return level == other.level && traffic == other.traffic
-		&& dnsInside == other.dnsInside && ipv6Outside == other.ipv6Outside
+		&& dnsInside == other.dnsInside
+		&& oldDnsOutside == other.oldDnsOutside && ipv6Outside == other.ipv6Outside
 		&& dnsServers == other.dnsServers && networks == other.networks;
 }
 
@@ -219,6 +250,7 @@ Protection::Archive(BMessage& into) const
 	into.SetInt32(kFieldProtection, level);
 	into.SetInt32(kFieldTraffic, traffic);
 	into.SetBool(kFieldDnsInside, dnsInside);
+	into.SetBool(kFieldOldDnsOutside, oldDnsOutside);
 	into.SetBool(kFieldIPv6Outside, ipv6Outside);
 	for (size_t i = 0; i < dnsServers.size(); i++)
 		into.AddString(kFieldDnsServer, dnsServers[i]);
@@ -234,6 +266,7 @@ Protection::Unarchive(const BMessage& from)
 	level = (ProtectionLevel)from.GetInt32(kFieldProtection, PROTECTION_NONE);
 	traffic = (ProtectionTraffic)from.GetInt32(kFieldTraffic, TRAFFIC_OUTSIDE);
 	dnsInside = from.GetBool(kFieldDnsInside, false);
+	oldDnsOutside = from.GetBool(kFieldOldDnsOutside, false);
 	ipv6Outside = from.GetBool(kFieldIPv6Outside, false);
 	BString text;
 	for (int32 i = 0; from.FindString(kFieldDnsServer, i, &text) == B_OK; i++)

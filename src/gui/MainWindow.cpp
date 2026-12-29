@@ -1448,6 +1448,7 @@ MainWindow::_RefreshProfileList()
 		fSelectedName = static_cast<ConnectionRow*>(chosen)->Name();
 		fList->AddToSelection(chosen);
 		fList->SetFocusRow(chosen, true);
+		fList->ScrollTo(chosen);
 	} else
 		fSelectedName = "";
 	fFillingList = false;

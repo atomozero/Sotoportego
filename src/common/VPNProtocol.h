@@ -126,6 +126,7 @@ static const char* const kFieldConnectedProfile	= "soto:connectedProfile";
 static const char* const kFieldProtection	= "soto:protection";
 static const char* const kFieldTraffic		= "soto:traffic";
 static const char* const kFieldDnsInside	= "soto:dns:inside";
+static const char* const kFieldOldDnsOutside	= "soto:dns:oldoutside";
 static const char* const kFieldDnsServer	= "soto:dns:server";		// []
 static const char* const kFieldIPv6Outside	= "soto:ipv6:outside";
 static const char* const kFieldTunnelNetwork = "soto:tunnel:network";	// []
