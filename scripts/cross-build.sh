@@ -145,7 +145,7 @@ add_resources() {
 	local dir=$1 rdef=$2 bin=$3
 	(cd "src/$dir" && "$TOOLS/rc/rc" -o "$OBJ/$dir.rsrc" "$rdef")
 	"$TOOLS/xres" -o "$bin" "$OBJ/$dir.rsrc"
-	"$TOOLS/resattr/resattr" -o "$bin" "$OBJ/$dir.rsrc"
+	"$TOOLS/resattr/resattr" -O -o "$bin" "$OBJ/$dir.rsrc"
 }
 add_resources server Sotoportego_server.rdef "$OBJ/sotoportego_server"
 add_resources cli Sotoportego_cli.rdef "$OBJ/sotoportego_cli"
@@ -161,6 +161,16 @@ chmod 755 "$STAGE/apps" "$STAGE/apps/Sotoportego"
 for b in Sotoportego sotoportego_server sotoportego_cli; do
 	install -m 755 "$OBJ/$b" "$STAGE/apps/Sotoportego/$b"
 done
+# The host keeps attributes in a directory named after the inode, and leaves it
+# there when a file is deleted. A new file that gets the number of an old one
+# would start with the attributes of that one.
+forget_old_attributes() {
+	find "$STAGE" -printf '%i\n' | while read -r inode; do
+		rm -rf "$HOST_GEN/attributes/$inode"
+	done
+}
+forget_old_attributes
+
 # resattr wrote the attributes onto the objects-dir binaries; copy them onto
 # the staged ones too (the host attribute emulation doesn't follow cp).
 for b in Sotoportego sotoportego_server sotoportego_cli; do
@@ -169,7 +179,7 @@ for b in Sotoportego sotoportego_server sotoportego_cli; do
 		sotoportego_server) r=server ;;
 		sotoportego_cli) r=cli ;;
 	esac
-	"$TOOLS/resattr/resattr" -o "$STAGE/apps/Sotoportego/$b" "$OBJ/$r.rsrc"
+	"$TOOLS/resattr/resattr" -O -o "$STAGE/apps/Sotoportego/$b" "$OBJ/$r.rsrc"
 done
 
 # The translations. English is in the program itself.
@@ -191,6 +201,10 @@ catalogs() {
 catalogs gui x-vnd.VePro-Sotoportego
 catalogs server x-vnd.VePro-SotoportegoServer
 chmod -R u=rwX,go=rX "$STAGE/data"
+
+find "$STAGE/data" -printf '%i\n' | while read -r inode; do
+	rm -rf "$HOST_GEN/attributes/$inode"
+done
 
 mkdir -p "$STAGE/bin"
 chmod 755 "$STAGE/bin"
@@ -228,4 +242,16 @@ mkdir -p "$ROOT/dist"
 OUT="$ROOT/dist/sotoportego-$VERSION-$PKG_ARCH.hpkg"
 rm -f "$OUT"
 (cd "$STAGE" && "$TOOLS/package/package" create -C . "$OUT" > /dev/null)
+
+# The registrar takes a program for another one when its signature is wrong.
+# The list has only the size of an attribute, but the three differ in length.
+sizes=$("$TOOLS/package/package" list -a "$OUT" | awk '
+	/^ *(sotoportego_server|sotoportego_cli|Sotoportego) +[1-9]/ { file = $1 }
+	/BEOS:APP_SIG/ { print file, $2 }' | sort)
+if [ "$sizes" != "$(printf '%s\n' "Sotoportego 36" "sotoportego_cli 39" \
+		"sotoportego_server 42" | sort)" ]; then
+	echo "error: wrong application signatures in the package:" $sizes >&2
+	rm -f "$OUT"
+	exit 1
+fi
 echo "$OUT"

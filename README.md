@@ -37,7 +37,8 @@ If Sotoportego saves you time, consider supporting development:
 * **Says what is really protected** — once a second the daemon compares the
   routing table and the DNS servers with what the connection wants. The banner,
   the Deskbar icon and `sotoportego_cli status` then say *Protected* (all of
-  it), *Partly protected* (names are looked up outside), *Some networks only*,
+  it), *Partly protected* (names are looked up outside, or programs that were
+  already open may do so), *Some networks only*,
   *Not protected* (the connection dropped and traffic leaves) or *Traffic
   stopped*.
 * **Pluggable backends** (`VPNBackend`) — OpenVPN, WireGuard and Tailscale plug

@@ -257,15 +257,15 @@ SessionStatus::Sentence() const
 	bool connected = state == VPN_STATE_CONNECTED;
 	switch (protection.level) {
 		case PROTECTION_FULL:
-			if (protection.oldDnsOutside) {
-				return fill(B_TRANSLATE("Connected to %name%. Reopen the "
-					"programs that were open before: they look names up "
-					"outside the VPN."), name);
-			}
 			return fill(B_TRANSLATE("Connected to %name%. All traffic goes "
 				"through the VPN."), name);
 
 		case PROTECTION_PARTIAL:
+			if (protection.dnsInside) {
+				return fill(B_TRANSLATE("Connected to %name%. Reopen the "
+					"programs that were open before: they look names up "
+					"outside the VPN."), name);
+			}
 			return fill(B_TRANSLATE("Connected to %name%. Names are still "
 				"looked up outside the VPN."), name);
 

@@ -224,7 +224,8 @@ Protection::Judge(VPNState state, bool wantsAll, bool expected)
 		else if (traffic == TRAFFIC_NOWHERE)
 			level = PROTECTION_BLOCKED;
 		else
-			level = dnsInside ? PROTECTION_FULL : PROTECTION_PARTIAL;
+			level = dnsInside && !oldDnsOutside ? PROTECTION_FULL
+				: PROTECTION_PARTIAL;
 	} else if (!expected)
 		level = PROTECTION_NONE;
 	else

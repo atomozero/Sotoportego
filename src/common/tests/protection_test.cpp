@@ -99,7 +99,7 @@ main()
 	check("no DNS server", full, "", VPN_STATE_CONNECTED, true, true,
 		"partial");
 	check("old DNS server in the LAN", full, "10.8.0.1", VPN_STATE_CONNECTED,
-		true, true, "full dns olddns", "10.0.2.3");
+		true, true, "partial dns olddns", "10.0.2.3");
 	check("old DNS server on the internet", full, "10.8.0.1",
 		VPN_STATE_CONNECTED, true, true, "full dns", "9.9.9.9");
 	check("old IPv6 DNS server, no way to it", full, "10.8.0.1",

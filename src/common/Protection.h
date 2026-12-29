@@ -23,7 +23,7 @@ class BMessage;
 enum ProtectionLevel {
 	PROTECTION_NONE		= 0,	// no VPN, and nobody expects one
 	PROTECTION_FULL		= 1,	// everything goes through the tunnel
-	PROTECTION_PARTIAL	= 2,	// all traffic does, but not the name lookups
+	PROTECTION_PARTIAL	= 2,	// all traffic does, but not all name lookups
 	PROTECTION_NETWORKS	= 3,	// only some networks do, as the profile asks
 	PROTECTION_EXPOSED	= 4,	// traffic leaves although it shouldn't
 	PROTECTION_BLOCKED	= 5		// the tunnel is down, and nothing leaves
